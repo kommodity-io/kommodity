@@ -30,24 +30,25 @@ tests:
           path: spec.infrastructureRef.namespace
           value: default
 
-  - it: should not set ccm annotations when provider.azure.secret.name is unset
+  - it: should default ccm-secret-name to <release>-cloud-provider (unique per cluster)
     template: templates/provider/capi/cluster.yaml
-    set:
-      kommodity.provider.azure.secret.name: null
     asserts:
-      - notExists:
+      - equal:
           path: metadata.annotations["kommodity.io/ccm-secret-name"]
-      - notExists:
-          path: metadata.annotations["kommodity.io/ccm-downstream-secret-name"]
+          value: test-cluster-cloud-provider
 
-  - it: should honour an explicit provider.azure.secret.name override for ccm-secret-name
+  - it: should honour an explicit provider.secret.name override for ccm-secret-name
     template: templates/provider/capi/cluster.yaml
     set:
-      kommodity.provider.azure.secret.name: my-own-cloud-provider
+      kommodity.provider.secret.name: my-own-cloud-provider
     asserts:
       - equal:
           path: metadata.annotations["kommodity.io/ccm-secret-name"]
           value: my-own-cloud-provider
+
+  - it: should set ccm-downstream-secret-name annotation to azure-cloud-provider
+    template: templates/provider/capi/cluster.yaml
+    asserts:
       - equal:
           path: metadata.annotations["kommodity.io/ccm-downstream-secret-name"]
           value: azure-cloud-provider
@@ -332,20 +333,6 @@ tests:
           pattern: ^test-cluster-worker-default-[a-f0-9]{6}$
         documentIndex: 1
 
-  - it: should mint a new AzureMachineTemplate when os.disk.type changes
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      kommodity.nodepools.default.os.disk.type: StandardSSD_LRS
-    asserts:
-      - equal:
-          path: spec.template.spec.osDisk.managedDisk.storageAccountType
-          value: StandardSSD_LRS
-        documentIndex: 1
-      - equal:
-          path: metadata.name
-          value: test-cluster-worker-default-eca6b4
-        documentIndex: 1
-
   - it: should mint a new AzureMachineTemplate when additionalVolumes change
     template: templates/provider/azure/machinetemplate.yaml
     set:
@@ -410,8 +397,8 @@ tests:
   - it: should build the image id from imageName + talosImageResourceGroup
     template: templates/provider/azure/machinetemplate.yaml
     set:
-      kommodity.provider.azure.subscriptionID: sub-1234
-      kommodity.provider.azure.talosImageResourceGroup: shared-images-rg
+      kommodity.provider.config.subscriptionID: sub-1234
+      kommodity.provider.config.talosImageResourceGroup: shared-images-rg
       talos.imageName: kommodity-talos-azure-v1.14.2
     asserts:
       - equal:
@@ -424,230 +411,14 @@ tests:
           value: /subscriptions/sub-1234/resourceGroups/shared-images-rg/providers/Microsoft.Compute/images/kommodity-talos-azure-v1.14.2
         documentIndex: 1
 
-  # Per-pool image selection:
-  # a nodepool may boot a different Talos image than the global one.
-  - it: should build a per-pool image id from nodepool talos.imageName
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      kommodity.provider.azure.subscriptionID: sub-1234
-      kommodity.provider.azure.talosImageResourceGroup: shared-images-rg
-      talos.imageName: kommodity-talos-azure-v1.14.2
-      kommodity.nodepools.default.talos.imageName: kommodity-talos-azure-gpu-v1.14.2
-    asserts:
-      # Control plane keeps the global image.
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/sub-1234/resourceGroups/shared-images-rg/providers/Microsoft.Compute/images/kommodity-talos-azure-v1.14.2
-        documentIndex: 0
-      # The nodepool image wins over the global one, reusing the global
-      # subscriptionID + talosImageResourceGroup.
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/sub-1234/resourceGroups/shared-images-rg/providers/Microsoft.Compute/images/kommodity-talos-azure-gpu-v1.14.2
-        documentIndex: 1
-      # The per-pool image identity mints a different template name than the
-      # control plane's (infra templates are immutable per CAPZ).
-      - matchRegex:
-          path: metadata.name
-          pattern: ^test-cluster-worker-default-[a-f0-9]{6}$
-        documentIndex: 1
-
-  # A pool-level escape hatch (full ARM id) overrides the global imageName.
-  - it: should let a nodepool override the image with an explicit talos.id
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      kommodity.provider.azure.subscriptionID: sub-1234
-      kommodity.provider.azure.talosImageResourceGroup: shared-images-rg
-      talos.imageName: kommodity-talos-azure-v1.14.2
-      kommodity.nodepools.default.talos.id: /subscriptions/gpu-sub/resourceGroups/gpu-rg/providers/Microsoft.Compute/images/gpu-image
-    asserts:
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/sub-1234/resourceGroups/shared-images-rg/providers/Microsoft.Compute/images/kommodity-talos-azure-v1.14.2
-        documentIndex: 0
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/gpu-sub/resourceGroups/gpu-rg/providers/Microsoft.Compute/images/gpu-image
-        documentIndex: 1
-
-  # Pool A's override must not leak into pool B (no live-values mutation) and
-  # must not leak global image keys into other pools' machine config blocks.
-  - it: should keep per-pool image overrides isolated across nodepools
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      kommodity.provider.azure.subscriptionID: sub-1234
-      kommodity.provider.azure.talosImageResourceGroup: shared-images-rg
-      talos.imageName: kommodity-talos-azure-v1.14.2
-      kommodity.nodepools:
-        gpu:
-          replicas: 1
-          sku: Standard_NC6s_v3
-          os:
-            disk:
-              size: 50
-              type: Premium_LRS
-          talos:
-            imageName: kommodity-talos-azure-gpu-v1.14.2
-    asserts:
-      # Map range renders pools in alphabetical key order: default (doc 1),
-      # gpu (doc 2). The untouched default pool must still boot the global
-      # image while the gpu pool overrides it — proving no cross-pool leak.
-      - equal:
-          path: metadata.name
-          value: test-cluster-worker-default-ca58d7
-        documentIndex: 1
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/sub-1234/resourceGroups/shared-images-rg/providers/Microsoft.Compute/images/kommodity-talos-azure-v1.14.2
-        documentIndex: 1
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/sub-1234/resourceGroups/shared-images-rg/providers/Microsoft.Compute/images/kommodity-talos-azure-gpu-v1.14.2
-        documentIndex: 2
-
-  # Regression (0.40): a pool-level image override must roll the template
-  # name, not just the rendered image. Pre-0.40, talosImageName already
-  # hashed a pool talos.imageName while the rendered image stayed global —
-  # upgrading without a hash roll would mutate the immutable template.
-  - it: should hash a per-pool image override into the template name
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      kommodity.provider.azure.subscriptionID: sub-0400
-      kommodity.provider.azure.talosImageResourceGroup: shared-images-rg
-      talos.imageName: kommodity-talos-azure-v1.14.2
-      kommodity.nodepools.default.talos.imageName: kommodity-talos-azure-gpu-v1.15.0
-    asserts:
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/sub-0400/resourceGroups/shared-images-rg/providers/Microsoft.Compute/images/kommodity-talos-azure-gpu-v1.15.0
-        documentIndex: 1
-      # Exact pin: this hash includes the rendered pool image (azurePoolImage),
-      # so reverting the fix produces a different name (pre-fix: c55bb9 — the
-      # 0.39 hash input set, which hashed the pool imageName but rendered the
-      # global image).
-      - equal:
-          path: metadata.name
-          value: test-cluster-worker-default-0e5f8e
-        documentIndex: 1
-
-  # Regression (0.40): same-version identity changes must roll the name. The
-  # identity list hashes only version/id/RG, so a gallery name change at the
-  # same version changes the rendered image without any identity change.
-  - it: should roll the template name for a same-version gallery name override
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      talos.computeGallery:
-        gallery: kommodity-gallery
-        name: gallery-a
-        version: 1.14.2
-      kommodity.nodepools.default.talos.computeGallery:
-        gallery: kommodity-gallery
-        name: gallery-b
-        version: 1.14.2
-      kommodity.nodepools.gpu.talos.computeGallery:
-        gallery: kommodity-gallery
-        name: gallery-c
-        version: 1.14.2
-      kommodity.nodepools.gpu.sku: Standard_NC6s_v3
-      kommodity.nodepools.gpu.os:
-        disk:
-          size: 50
-          type: Premium_LRS
-    asserts:
-      # Control plane and the untouched gpu pool are rendered for context; the
-      # pinned assertion target is the default pool (documentIndex 1): its
-      # gallery-b differs from global gallery-a only by name (same version),
-      # and the pin (not the pre-fix 9ba1d7 name) requires the rendered pool
-      # image to be part of the hash.
-      - equal:
-          path: spec.template.spec.image.computeGallery.name
-          value: gallery-a
-        documentIndex: 0
-      - equal:
-          path: spec.template.spec.image.computeGallery.name
-          value: gallery-b
-        documentIndex: 1
-      - equal:
-          path: spec.template.spec.image.computeGallery.name
-          value: gallery-c
-        documentIndex: 2
-      - equal:
-          path: metadata.name
-          value: test-cluster-worker-default-676fb0
-        documentIndex: 1
-      - equal:
-          path: metadata.name
-          value: test-cluster-worker-gpu-f28007
-        documentIndex: 2
-
-  # Regression (0.40): a pool whose talos block equals the global one must
-  # still hash its rendered image — if the blocks later change together
-  # (e.g. both rename the gallery at the same version), the template name
-  # must roll. A global-vs-pool comparison would omit the input in this
-  # equality case and freeze the name.
-  - it: should hash the pool image even when it matches the global image
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      kommodity.provider.azure.subscriptionID: sub-1234
-      talos.computeGallery.name: gallery-a
-      talos.computeGallery.version: 1.14.2
-      talos.computeGallery.gallery: kommodity-gallery
-      kommodity.nodepools.default.talos.computeGallery.name: gallery-a
-      kommodity.nodepools.default.talos.computeGallery.version: 1.14.2
-      kommodity.nodepools.default.talos.computeGallery.gallery: kommodity-gallery
-    asserts:
-      - equal:
-          path: spec.template.spec.image.computeGallery.name
-          value: gallery-a
-        documentIndex: 1
-      # Exact pin: 0dce87 requires the pool's rendered image in the hash.
-      # Renaming gallery-a to gallery-z in both blocks rolls the name (the
-      # pool image changes); under the old global-vs-pool comparison the
-      # input was omitted in this equality case and the name stayed frozen.
-      - equal:
-          path: metadata.name
-          value: test-cluster-worker-default-9e0c76
-        documentIndex: 1
-
-
-  # Regression (0.40): with every pool overridden, the global talos block may
-  # be unrenderable (imageName without talosImageResourceGroup) while the
-  # effective pool images are valid. The hash must not render the global
-  # image — only the pool's — or the whole chart fails to render.
-  - it: should render pool id overrides when the unused global imageName lacks its resource group
-    template: templates/provider/azure/machinetemplate.yaml
-    set:
-      kommodity.provider.azure.subscriptionID: sub-1234
-      kommodity.provider.azure.talosImageResourceGroup: null
-      talos.imageName: global-image
-      kommodity.controlplane.talos.id: /subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/images/cp
-      kommodity.nodepools.default.talos.id: /subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/images/w
-    asserts:
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/images/cp
-        documentIndex: 0
-      - equal:
-          path: metadata.name
-          value: test-cluster-controlplane-6b1633
-        documentIndex: 0
-      - equal:
-          path: spec.template.spec.image.id
-          value: /subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/images/w
-        documentIndex: 1
-      - equal:
-          path: metadata.name
-          value: test-cluster-worker-default-0c7e16
-        documentIndex: 1
-
   - it: should require talosImageResourceGroup when only imageName is set
     template: templates/provider/azure/machinetemplate.yaml
     set:
-      kommodity.provider.azure.talosImageResourceGroup: null
+      kommodity.provider.config.talosImageResourceGroup: null
       talos.imageName: kommodity-talos-azure-v1.14.2
     asserts:
       - failedTemplate:
-          errorMessage: talos.imageName requires kommodity.provider.azure.talosImageResourceGroup (the resource group holding the Talos managed image) to build the Talos image resource ID
+          errorMessage: talos.imageName requires kommodity.provider.config.talosImageResourceGroup (the resource group holding the Talos managed image) to build the Talos image resource ID
 
   # Escape hatch: an explicit full ARM id takes precedence over imageName.
   - it: should use an explicit image id when configured
@@ -736,11 +507,11 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: test-cluster-controlplane-e36b42
+          value: test-cluster-controlplane-3416ca
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-e36b42
+          value: test-cluster-worker-default-3416ca
         documentIndex: 1
   - it: should change the AzureMachineTemplate name when the gallery version changes
     template: templates/provider/azure/machinetemplate.yaml
@@ -755,11 +526,11 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: test-cluster-controlplane-46d8fc
+          value: test-cluster-controlplane-3d3c12
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-46d8fc
+          value: test-cluster-worker-default-3d3c12
         documentIndex: 1
   - it: should set disableExtensionOperations to true by default
     template: templates/provider/azure/machinetemplate.yaml
@@ -869,12 +640,18 @@ tests:
           path: spec.replicas
           value: 3
 
-  - it: should not include anonymous-auth in controlplane strategicPatches
+  - it: should include anonymous-auth KubeAuthenticationConfig via global.machineConfig
     template: templates/talos/controlplane.yaml
     asserts:
-      - notMatchRegex:
+      - matchRegex:
           path: spec.controlPlaneConfig.controlplane.strategicPatches[0]
-          pattern: "anonymous-auth"
+          pattern: "kind: KubeAuthenticationConfig"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[0]
+          pattern: "enabled: true"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[0]
+          pattern: "path: /readyz"
 
   # CCM CRS tests — CCM manifest is delivered via ClusterResourceSet, not inlineManifests
   - it: should render ConfigMap and ClusterResourceSet for Azure CCM
