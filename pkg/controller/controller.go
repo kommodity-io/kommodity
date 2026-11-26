@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"slices"
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/zapr"
@@ -13,6 +14,7 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/controller/webhook"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/talosproxy"
+	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -151,6 +153,18 @@ func setupTalosProxy(ctx context.Context,
 	controllerOpts controller.Options) error {
 	proxyConfig := kommodityConfig.TalosProxyConfig
 	if proxyConfig == nil || !proxyConfig.Enabled {
+		return nil
+	}
+
+	// CAPD machine containers inherit the process proxy environment (kind's
+	// node creation copies it), pointing Talos image pulls at a loopback
+	// proxy that does not exist in their network namespace. Docker machine
+	// containers are directly reachable, so the proxy is not needed.
+	if slices.Contains(kommodityConfig.InfrastructureProviders, config.ProviderDocker) {
+		logger := logging.FromContext(ctx)
+		logger.Info("Docker infrastructure provider enabled: skipping Talos proxy setup",
+			zap.String("reason", "machine containers would inherit the proxy environment"))
+
 		return nil
 	}
 
