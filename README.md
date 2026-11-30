@@ -73,15 +73,6 @@ A single `kommodity` binary that combines:
 
 ## Quick Start
 
-### Prerequisites
-
-A recent version of Go (we recommend [gvm][gvm]):
-
-```bash
-gvm install go1.27.3 -B
-gvm use go1.27.3 --default
-```
-
 ### Run It Locally
 
 ```bash
@@ -328,6 +319,15 @@ current-context: kommodity
 ```
 
 ## Development
+
+### Prerequisites
+
+A recent version of Go (we recommend [gvm][gvm]):
+
+```bash
+gvm install go1.27.3 -B
+gvm use go1.27.3 --default
+```
 
 ### Useful Make Targets
 
