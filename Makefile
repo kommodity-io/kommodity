@@ -134,7 +134,6 @@ build-image: ## Build the Docker image.
 	--build-arg COMMIT=$(COMMIT) \
 	--load
 
-
 setup-kind-management-cluster:
 	./scripts/setup-kind-management-cluster.sh
 
