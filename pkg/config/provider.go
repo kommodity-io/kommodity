@@ -16,7 +16,7 @@ const (
 	ProviderHetzner  Provider = "hetzner"
 )
 
-// GetAllProviders returns a list of all supported providers without local development providers.
+// GetAllProviders returns a list of all supported providers.
 func GetAllProviders() []Provider {
 	return []Provider{
 		ProviderDocker,
