@@ -13,12 +13,6 @@ for i in $(seq 0 $((count - 1))); do
   go_module=$(yq -r ".providers[$i].go_module" "$yq_path")
   file=$(yq ".providers[$i].file_name" "$yq_path")
   filter=$(yq -r ".providers[$i].filter" "$yq_path")
-  development_mode=$(yq -r ".providers[$i].development_mode" "$yq_path")
-
-  if [ "$development_mode" == "true" ] && [ "$KOMMODITY_DEVELOPMENT_MODE" != "true" ]; then
-    echo "Skipping $name as it is only for development mode"
-    continue
-  fi
 
   # Resolve the provider version from the module graph
   if [ -n "$go_module" ] && [ "$go_module" != "null" ]; then
@@ -83,11 +77,11 @@ for i in $(seq 0 $((count - 1))); do
 
       # Compose raw github URL for webhook manifest
       webhook_url="https://raw.githubusercontent.com/${repo}/refs/tags/${version}/${webhook_path}"
-      
+
       echo "Fetching webhook manifest from $webhook_url"
-      
+
       curl -sL "$webhook_url" -o "pkg/provider/${name}-webhook.yaml"
-      
+
       # Split webhook manifest into individual YAMLs
       yq '(.metadata.name |= "'${name}'-" + .)' "pkg/provider/${name}-webhook.yaml" | yq -s '"pkg/provider/webhooks/\(.metadata.name).yaml"'
 
