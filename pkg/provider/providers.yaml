@@ -1,5 +1,4 @@
 providers:
-  # Only used for development and testing purposes with KOMMODITY_DEVELOPMENT_MODE=true
   - name: local
     provider: docker
     repository: kubernetes-sigs/cluster-api
