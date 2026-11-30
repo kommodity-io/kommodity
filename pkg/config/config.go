@@ -178,7 +178,7 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 	oidcConfig := getOIDCConfig(ctx)
 	developmentMode := getDevelopmentMode(ctx)
 	kineURI := getKineURI(ctx)
-	infrastructureProviders := getInfrastructureProviders(ctx)
+	infrastructureProviders := getInfrastructureProviders(ctx, developmentMode)
 
 	adminGroup, err := getAdminGroup()
 	if apply && err != nil {
@@ -515,12 +515,17 @@ func getKineURI(ctx context.Context) string {
 	return kineURI
 }
 
-func getInfrastructureProviders(ctx context.Context) []Provider {
+func getInfrastructureProviders(ctx context.Context, developmentMode bool) []Provider {
 	logger := logging.FromContext(ctx)
 
 	var providers []Provider
 
 	defaultProviders := GetAllProviders()
+	if !developmentMode {
+		defaultProviders = slices.DeleteFunc(defaultProviders, func(p Provider) bool {
+			return p == ProviderDocker
+		})
+	}
 
 	providersEnv := os.Getenv(envInfrastructureProviders)
 	if providersEnv == "" {
