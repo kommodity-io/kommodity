@@ -273,7 +273,7 @@ func ServedWebhookPaths() ([]string, error) {
 	for _, obj := range objs {
 		entryPaths, err := webhookEntryPaths(obj)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("failed to extract entries from webhook configuration %s: %w", obj.GetName(), err)
 		}
 
 		for _, path := range entryPaths {
@@ -296,8 +296,12 @@ func ServedWebhookPaths() ([]string, error) {
 // configuration object, in declared order.
 func webhookEntryPaths(webhookConfig unstructured.Unstructured) ([]string, error) {
 	webhooks, found, err := unstructured.NestedSlice(webhookConfig.Object, "webhooks")
-	if err != nil || !found {
+	if err != nil {
 		return nil, fmt.Errorf("failed to extract webhooks from webhook configuration: %w", err)
+	}
+
+	if !found {
+		return nil, fmt.Errorf("%w: %s", ErrWebhooksFieldMissing, webhookConfig.GetName())
 	}
 
 	paths := make([]string, 0, len(webhooks))
@@ -305,12 +309,16 @@ func webhookEntryPaths(webhookConfig unstructured.Unstructured) ([]string, error
 	for _, entry := range webhooks {
 		entryMap, success := entry.(map[string]any)
 		if !success {
-			return nil, ErrFailedToConvertWebhook
+			return nil, fmt.Errorf("%w: webhook configuration %s", ErrFailedToConvertWebhook, webhookConfig.GetName())
 		}
 
 		path, found, err := unstructured.NestedString(entryMap, "clientConfig", "service", "path")
-		if err != nil || !found {
-			return nil, fmt.Errorf("failed to extract path from webhook configuration: %w", err)
+		if err != nil {
+			return nil, fmt.Errorf("failed to extract path from webhook configuration %s: %w", webhookConfig.GetName(), err)
+		}
+
+		if !found {
+			return nil, fmt.Errorf("%w: %s", ErrWebhookPathMissing, webhookConfig.GetName())
 		}
 
 		paths = append(paths, path)
@@ -407,9 +415,10 @@ func dropUnservedWebhooks(ctx context.Context, webhookConfig *unstructured.Unstr
 		return true, nil
 	}
 
-	updated := make([]any, 0, len(servable))
-
-	updated = append(updated, filterEntriesByPaths(webhookConfig, servableSet)...)
+	updated, err := filterEntriesByPaths(webhookConfig, servableSet)
+	if err != nil {
+		return false, err
+	}
 
 	err = unstructured.SetNestedSlice(webhookConfig.Object, updated, "webhooks")
 	if err != nil {
@@ -420,11 +429,17 @@ func dropUnservedWebhooks(ctx context.Context, webhookConfig *unstructured.Unstr
 }
 
 // filterEntriesByPaths returns the raw entries of the webhook configuration whose
-// clientConfig service path is in the given set, preserving declared order.
-func filterEntriesByPaths(webhookConfig *unstructured.Unstructured, keep map[string]struct{}) []any {
+// clientConfig service path is in the given set, preserving declared order. It fails
+// (rather than silently skipping) on malformed entries, so a manifest drift can never
+// quietly remove a failurePolicy: Fail webhook entry from the applied configuration.
+func filterEntriesByPaths(webhookConfig *unstructured.Unstructured, keep map[string]struct{}) ([]any, error) {
 	entries, found, err := unstructured.NestedSlice(webhookConfig.Object, "webhooks")
-	if err != nil || !found {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("failed to extract webhooks from webhook configuration: %w", err)
+	}
+
+	if !found {
+		return nil, fmt.Errorf("%w: %s", ErrWebhooksFieldMissing, webhookConfig.GetName())
 	}
 
 	filtered := make([]any, 0, len(entries))
@@ -432,12 +447,16 @@ func filterEntriesByPaths(webhookConfig *unstructured.Unstructured, keep map[str
 	for _, entry := range entries {
 		entryMap, success := entry.(map[string]any)
 		if !success {
-			continue
+			return nil, fmt.Errorf("%w: webhook configuration %s", ErrFailedToConvertWebhook, webhookConfig.GetName())
 		}
 
 		path, found, err := unstructured.NestedString(entryMap, "clientConfig", "service", "path")
-		if err != nil || !found {
-			continue
+		if err != nil {
+			return nil, fmt.Errorf("failed to extract path from webhook configuration %s: %w", webhookConfig.GetName(), err)
+		}
+
+		if !found {
+			return nil, fmt.Errorf("%w: %s", ErrWebhookPathMissing, webhookConfig.GetName())
 		}
 
 		if _, ok := keep[path]; ok {
@@ -445,7 +464,7 @@ func filterEntriesByPaths(webhookConfig *unstructured.Unstructured, keep map[str
 		}
 	}
 
-	return filtered
+	return filtered, nil
 }
 
 func (pc *Cache) updateWebhooks(webhook *unstructured.Unstructured, webhookURL string, webhookCRT []byte) error {
