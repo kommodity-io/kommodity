@@ -31,7 +31,7 @@ done
 cat >> "$output_file" <<EOF
 )
 
-// GetAllProviders returns a list of all supported providers without local development providers.
+// GetAllProviders returns a list of all supported providers.
 func GetAllProviders() []Provider {
 	return []Provider{
 EOF

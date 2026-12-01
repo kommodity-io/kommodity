@@ -1,8 +1,6 @@
 providers:
-  # Only used for development and testing purposes with KOMMODITY_DEVELOPMENT_MODE=true
   - name: local
     provider: docker
-    development_mode: true
     repository: kubernetes-sigs/cluster-api
     go_module: sigs.k8s.io/cluster-api
     file_name: infrastructure-components-development.yaml
