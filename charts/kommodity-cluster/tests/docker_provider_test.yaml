@@ -5,7 +5,7 @@ release:
 templates:
   - templates/*
 tests:
-  - it: should render the DockerCluster with the fixed LB endpoint
+  - it: should render the DockerCluster without a pinned endpoint
     template: templates/provider/docker/cluster.yaml
     set:
       kommodity:
@@ -16,12 +16,8 @@ tests:
           of: DockerCluster
       - hasDocuments:
           count: 1
-      - equal:
-          path: spec.controlPlaneEndpoint.host
-          value: "127.0.0.1"
-      - equal:
-          path: spec.controlPlaneEndpoint.port
-          value: 6443
+      - notExists:
+          path: spec.controlPlaneEndpoint
       - equal:
           path: spec.loadBalancer.customHAProxyConfigTemplateRef.name
           value: "test-cluster-loadbalancer-config"

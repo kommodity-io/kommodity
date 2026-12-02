@@ -193,11 +193,22 @@ func TestDockerTalosReconcilerAppliesConfigAndUnblocksCAPD(t *testing.T) {
 	assert.Equal(t, configSHA([]byte(testDtConfig)),
 		fetched.Annotations[DockerTalosAppliedConfigSHAAnnotation])
 
-	// CAPD unblocked.
+	// CAPD unblocked: bootstrapped flips so CAPD skips its cloud-init
+	// exec; providerID lets the CAPI machine controller publish Machine
+	// addresses, and the adoption status unblocks it.
 	//nolint:staticcheck // SA1019: deprecated upstream, still the CAPD skip switch
 	assert.True(t, fetched.Spec.Bootstrapped)
 	require.NotNil(t, fetched.Spec.ProviderID)
 	assert.Equal(t, "docker:////"+testDtMachineName, *fetched.Spec.ProviderID)
+	assert.True(t, fetched.Status.Ready, "DockerMachine must be Ready after adoption")
+
+	readyCond := dtCondition(fetched, dockerReadyCondition)
+	require.NotNil(t, readyCond, "Ready condition expected")
+	assert.Equal(t, corev1.ConditionTrue, readyCond.Status)
+
+	execCond := dtCondition(fetched, dockerBootstrapExecCondition)
+	require.NotNil(t, execCond, "BootstrapExecSucceeded condition expected")
+	assert.Equal(t, corev1.ConditionTrue, execCond.Status)
 
 	// Condition reflects success.
 	condition := dtCondition(fetched, DockerTalosConfigAppliedCondition)
@@ -289,6 +300,35 @@ func TestDockerTalosReconcilerApplyFailureSetsCondition(t *testing.T) {
 	require.NotNil(t, condition)
 	assert.Equal(t, corev1.ConditionFalse, condition.Status)
 	assert.Equal(t, "ApplyFailed", condition.Reason)
+}
+
+func TestDockerTalosReconcilerHealsDegradedAppliedCondition(t *testing.T) {
+	t.Parallel()
+
+	// Fully adopted machine whose TalosConfigApplied condition a
+	// stale-cache write flipped back to waiting: the next reconcile must
+	// heal it without re-applying.
+	adopted := dtDockerMachine()
+	adopted.Annotations = map[string]string{
+		DockerTalosAppliedConfigSHAAnnotation: configSHA([]byte(testDtConfig)),
+	}
+	//nolint:staticcheck // SA1019: deprecated upstream, still the CAPD skip switch
+	adopted.Spec.Bootstrapped = true
+	adopted.Status.Conditions = clusterv1.Conditions{
+		{Type: DockerTalosConfigAppliedCondition, Status: corev1.ConditionFalse, Reason: "WaitingForMaintenanceAPI"},
+	}
+
+	reconciler, maintenanceClient := newDtReconciler(t,
+		adopted, dtMachine(), dtCluster(), dtBootstrapSecret())
+
+	_, err := dtReconcile(reconciler)
+	require.NoError(t, err)
+	assert.False(t, maintenanceClient.applied, "no re-apply for adopted machine")
+
+	fetched := dtFetchDockerMachine(t, reconciler)
+	appliedCond := dtCondition(fetched, DockerTalosConfigAppliedCondition)
+	require.NotNil(t, appliedCond)
+	assert.Equal(t, corev1.ConditionTrue, appliedCond.Status)
 }
 
 func TestDockerTalosReconcilerWaitsForBootstrapData(t *testing.T) {

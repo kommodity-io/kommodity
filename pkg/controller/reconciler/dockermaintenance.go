@@ -100,10 +100,10 @@ func (d *bridgedMaintenanceDialer) bridge(ctx context.Context, containerName str
 	created, err := d.runtime.ContainerCreate(
 		ctx,
 		&dockercontainer.Config{
-			Image:      maintenanceBridgeImage,
-			Cmd:        []string{"-t", "300", "-", "TCP:127.0.0.1:" + strconv.Itoa(dockerTalosMaintenancePort)},
-			OpenStdin:  true,
-			StdinOnce:  true,
+			Image:       maintenanceBridgeImage,
+			Cmd:         []string{"-t", "300", "-", "TCP:127.0.0.1:" + strconv.Itoa(dockerTalosMaintenancePort)},
+			OpenStdin:   true,
+			StdinOnce:   true,
 			AttachStdin: true,
 		},
 		&dockercontainer.HostConfig{
@@ -193,7 +193,8 @@ func (c *bridgeConn) Read(buf []byte) (int, error) {
 
 	size := binary.BigEndian.Uint32(header[4:dockerStreamHeaderSize])
 	if size == 0 {
-		return 0, io.ErrUnexpectedEOF
+		// Empty frame (heartbeat/resize event): skip and read the next one.
+		return c.Read(buf)
 	}
 
 	frame := make([]byte, size)

@@ -92,11 +92,11 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: test-cluster-controlplane-39711b
+          value: test-cluster-controlplane-50c9f1
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-e8a01a
+          value: test-cluster-worker-default-a31be7
         documentIndex: 1
   - it: should honor a custom evictionStrategy override on both controlplane and worker
     set:

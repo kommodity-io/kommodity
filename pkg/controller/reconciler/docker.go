@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/network"
 	dockerclient "github.com/docker/docker/client"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
@@ -65,9 +66,10 @@ func setupDocker(ctx context.Context, manager ctrl.Manager,
 		return fmt.Errorf("failed to setup DockerMachine controller: %w", err)
 	}
 
+
 	logger.Info("Setting up Docker Talos bootstrap controller")
 
-	err = setupDockerTalosWithManager(ctx, manager, runtimeClient, opt)
+	err = setupDockerTalosWithManager(ctx, manager, clusterCache, runtimeClient, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup Docker Talos bootstrap controller: %w", err)
 	}
@@ -110,16 +112,18 @@ func setupDockerMachineWithManager(ctx context.Context, manager ctrl.Manager,
 }
 
 func setupDockerTalosWithManager(ctx context.Context, manager ctrl.Manager,
-	runtimeClient container.Runtime, opt ctrlcontroller.Options) error {
+	clusterCache clustercache.ClusterCache, runtimeClient container.Runtime,
+	opt ctrlcontroller.Options) error {
 	talos, err := NewTalosMaintenanceClient()
 	if err != nil {
 		return fmt.Errorf("failed to create maintenance client: %w", err)
 	}
 
 	err = (&DockerTalosReconciler{
-		Client: manager.GetClient(),
-		IPs:    &runtimeContainerIPs{runtime: runtimeClient},
-		Talos:  talos,
+		Client:       manager.GetClient(),
+		ClusterCache: clusterCache,
+		IPs:          &runtimeContainerIPs{runtime: runtimeClient},
+		Talos:        talos,
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup docker talos bootstrap: %w", err)
@@ -131,9 +135,9 @@ func setupDockerTalosWithManager(ctx context.Context, manager ctrl.Manager,
 // ensureKindNetwork creates the docker network upstream CAPD hardcodes if it
 // is missing. Idempotent: an existing network is left untouched.
 func ensureKindNetwork(ctx context.Context) error {
-	cli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	cli, err := newDockerEnvClient()
 	if err != nil {
-		return fmt.Errorf("failed to create docker client: %w", err)
+		return err
 	}
 
 	defer cli.Close() //nolint:errcheck // setup-only client; close failure is not actionable
@@ -153,6 +157,18 @@ func ensureKindNetwork(ctx context.Context) error {
 	return nil
 }
 
+// newDockerEnvClient builds an environment-configured docker client with
+// API version negotiation; callers own closing it.
+func newDockerEnvClient() (*dockerclient.Client, error) {
+	client, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv,
+		dockerclient.WithAPIVersionNegotiation())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create docker client: %w", err)
+	}
+
+	return client, nil
+}
+
 // runtimeContainerIPs resolves machine container IPs through the shared
 // container runtime client.
 type runtimeContainerIPs struct {
@@ -162,12 +178,17 @@ type runtimeContainerIPs struct {
 // ContainerIP returns the container's first network IP, or an empty string
 // when the container has no IP yet (still being created).
 func (r *runtimeContainerIPs) ContainerIP(ctx context.Context, containerName string) (string, error) {
-	ip, _, err := r.runtime.GetContainerIPs(ctx, containerName)
+	containerIP, _, err := r.runtime.GetContainerIPs(ctx, containerName)
 	if err != nil {
+		// CAPD has not created the machine container yet: wait, don't error.
+		if cerrdefs.IsNotFound(err) {
+			return "", nil
+		}
+
 		return "", fmt.Errorf("failed to get container IPs for %s: %w", containerName, err)
 	}
 
-	return ip, nil
+	return containerIP, nil
 }
 
 func setupDockerClusterLBWithManager(ctx context.Context, manager ctrl.Manager,

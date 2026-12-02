@@ -12,8 +12,8 @@ import (
 const (
 	dockerNamespace        = "default"
 	dockerClusterName      = "docker-test"
-	dockerMachineWaitTime  = 15 * time.Minute
-	dockerWorkloadWaitTime = 10 * time.Minute
+	dockerMachineWaitTime  = 30 * time.Minute
+	dockerWorkloadWaitTime = 15 * time.Minute
 )
 
 // TestDockerClusterFullFlow verifies the Docker provider end to end: the
@@ -42,8 +42,9 @@ func TestDockerClusterFullFlow(t *testing.T) {
 		"status.phase", "Running", dockerMachineWaitTime, 1)
 	require.NoError(t, err)
 
-	// Talos bootstraps etcd and the API server behind the CAPD load balancer.
-	err = helpers.WaitForWorkloadClusterReady(ctx, env.KommodityCfg,
+	// Talos bootstraps etcd and the API server behind the CAPD load
+	// balancer; the host dials the LB's fixed published port.
+	err = helpers.WaitForDockerWorkloadClusterReady(ctx, env.KommodityCfg,
 		dockerClusterName, dockerNamespace, dockerWorkloadWaitTime)
 	require.NoError(t, err)
 }

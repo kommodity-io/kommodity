@@ -10,13 +10,4 @@ spec:
   loadBalancer:
     customHAProxyConfigTemplateRef:
       name: {{ .Release.Name }}-loadbalancer-config
-  # Endpoint is consumed on the host (kubeconfig); container IPs are
-  # unreachable from macOS hosts, hence the loopback host. Kommodity's
-  # docker-cluster LB reconciler pre-creates the <name>-lb container with
-  # this fixed host port publish before CAPD would create it with a
-  # random one; CAPD then adopts the container and manages only its
-  # haproxy configuration.
-  controlPlaneEndpoint:
-    host: 127.0.0.1
-    port: 6443
 {{- end }}

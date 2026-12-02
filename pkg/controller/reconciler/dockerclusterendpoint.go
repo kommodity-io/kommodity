@@ -8,10 +8,9 @@ import (
 	"strconv"
 
 	dockercontainer "github.com/docker/docker/api/types/container"
-	dockerimage "github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/filters"
+	dockerimage "github.com/docker/docker/api/types/image"
 	dockernetwork "github.com/docker/docker/api/types/network"
-	dockerclient "github.com/docker/docker/client"
 	"github.com/docker/go-connections/nat"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	infrav1 "sigs.k8s.io/cluster-api/test/infrastructure/docker/api/v1beta1"
@@ -23,8 +22,8 @@ import (
 
 const (
 	// dockerLBContainerPort is the LB's frontend port inside the container.
-	// CAPD's haproxy binds spec.controlPlaneEndpoint.port, and the chart
-	// fixes that port to this value.
+	// CAPD's haproxy binds the endpoint port, which the DockerCluster
+	// webhook defaults to this value.
 	dockerLBContainerPort = 6443
 
 	// dockerLBImage is the haproxy image CAPD uses for its load balancer;
@@ -38,13 +37,11 @@ const (
 )
 
 // DockerClusterLBReconciler pre-creates the cluster's load balancer
-// container with a fixed host port publish. On macOS container runtimes
-// (podman/Docker machine) container IPs are unreachable from the host, and
-// CAPD publishes the LB's 6443 port to a random host port; the endpoint
-// (used by the generated kubeconfig) must therefore be a fixed published
-// port. Pre-creating the container makes CAPD skip its own (random-port)
-// creation: it finds the container by the kind labels and only manages its
-// haproxy configuration.
+// container with a fixed host port publish. CAPD publishes the LB's
+// container port to a random host port; a fixed publish keeps the
+// endpoint stable for host-side access. Pre-creating the container makes
+// CAPD skip its own (random-port) creation: it finds the container by
+// the kind labels and only manages its haproxy configuration.
 type DockerClusterLBReconciler struct {
 	client.Client
 
@@ -53,13 +50,17 @@ type DockerClusterLBReconciler struct {
 }
 
 // LBEnsurer ensures the load balancer container exists with the expected
-// host port publish; it is a seam for tests.
+// host port publish and reports the container's IP on the kind network;
+// it is a seam for tests.
 type LBEnsurer interface {
-	EnsureLBContainer(ctx context.Context, clusterName string, hostPort int) error
+	EnsureLBContainer(ctx context.Context, clusterName string, hostPort int) (string, error)
 }
 
 // Reconcile makes sure the LB container exists before CAPD's DockerCluster
-// reconciler would create it with a random host port. No-op once ensured.
+// reconciler would create it with a random host port, then records the
+// endpoint (LB IP + port) on the DockerCluster so kubeconfig, nodes, and
+// in-process controllers all reach the API server through the LB.
+// No-op once ensured.
 func (r *DockerClusterLBReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	dockerCluster := &infrav1.DockerCluster{}
 
@@ -72,18 +73,55 @@ func (r *DockerClusterLBReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
+	// The chart stamps no endpoint, so the fixed LB port comes from us.
 	hostPort := dockerCluster.Spec.ControlPlaneEndpoint.Port
 	if hostPort == 0 {
-		// The chart stamps the port; treat 0 as not-yet-rendered.
-		return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, nil
+		hostPort = dockerLBContainerPort
 	}
 
-	err = r.LBs.EnsureLBContainer(ctx, dockerCluster.Name, hostPort)
+	lbIP, err := r.LBs.EnsureLBContainer(ctx, dockerCluster.Name, hostPort)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to ensure LB container for %s: %w", dockerCluster.Name, err)
 	}
 
+	if lbIP == "" {
+		// The LB exists but has no IP on the kind network yet.
+		return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, nil
+	}
+
+	err = r.recordEndpoint(ctx, dockerCluster, lbIP, hostPort)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to record LB endpoint for %s: %w", dockerCluster.Name, err)
+	}
+
 	return ctrl.Result{}, nil
+}
+
+// recordEndpoint patches the DockerCluster control plane endpoint to the
+// LB's network IP and the fixed LB port when either is unset. The CRD
+// requires host and port together, so both are stamped in one patch;
+// CAPD's backend then sees a complete endpoint and keeps it.
+func (r *DockerClusterLBReconciler) recordEndpoint(
+	ctx context.Context,
+	dockerCluster *infrav1.DockerCluster,
+	lbIP string,
+	port int,
+) error {
+	if dockerCluster.Spec.ControlPlaneEndpoint.Host != "" &&
+		dockerCluster.Spec.ControlPlaneEndpoint.Port != 0 {
+		return nil
+	}
+
+	updated := dockerCluster.DeepCopy()
+	updated.Spec.ControlPlaneEndpoint.Host = lbIP
+	updated.Spec.ControlPlaneEndpoint.Port = port
+
+	err := r.Patch(ctx, updated, client.MergeFrom(dockerCluster))
+	if err != nil {
+		return fmt.Errorf("failed to patch DockerCluster endpoint: %w", err)
+	}
+
+	return nil
 }
 
 // SetupWithManager registers the docker-cluster LB reconciler.
@@ -132,8 +170,11 @@ type dockerRuntime interface {
 }
 
 // EnsureLBContainer creates the LB container if it is missing, or recreates
-// it when the published host port does not match the endpoint port.
-func (p *runtimeLBEnsurer) EnsureLBContainer(ctx context.Context, clusterName string, hostPort int) error {
+// it when the published host port does not match the endpoint port. It
+// returns the container's IP on the kind network, or an empty string when
+// the container has no IP yet.
+func (p *runtimeLBEnsurer) EnsureLBContainer(ctx context.Context, clusterName string,
+	hostPort int) (string, error) {
 	existing, err := p.listLB(ctx, clusterName)
 	if errors.Is(err, ErrLBContainerNotFound) {
 		// No container yet: create it below.
@@ -141,18 +182,18 @@ func (p *runtimeLBEnsurer) EnsureLBContainer(ctx context.Context, clusterName st
 	}
 
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if existing.hostPort == hostPort {
-		return nil
+		return existing.networkIP, nil
 	}
 
 	// Wrong port mapping: remove so it is recreated below; CAPD
 	// tolerates a missing container and rewrites the haproxy config.
 	err = p.runtime.ContainerRemove(ctx, existing.id, dockercontainer.RemoveOptions{Force: true})
 	if err != nil {
-		return fmt.Errorf("failed to remove mismatched LB container: %w", err)
+		return "", fmt.Errorf("failed to remove mismatched LB container: %w", err)
 	}
 
 	return p.createLB(ctx, clusterName, hostPort)
@@ -160,8 +201,9 @@ func (p *runtimeLBEnsurer) EnsureLBContainer(ctx context.Context, clusterName st
 
 // lbContainerState is the resolved LB container view.
 type lbContainerState struct {
-	id       string
-	hostPort int
+	id        string
+	hostPort  int
+	networkIP string
 }
 
 // listLB returns the LB container state, or nil when it does not exist.
@@ -188,7 +230,10 @@ func (p *runtimeLBEnsurer) listLB(ctx context.Context, clusterName string) (*lbC
 		return nil, fmt.Errorf("failed to inspect LB container: %w", err)
 	}
 
-	state := &lbContainerState{id: inspected.ID}
+	state := &lbContainerState{
+		id:        inspected.ID,
+		networkIP: lbNetworkIP(inspected),
+	}
 
 	portSpec := nat.Port(strconv.Itoa(dockerLBContainerPort) + "/tcp")
 	if bindings := inspected.HostConfig.PortBindings[portSpec]; len(bindings) > 0 {
@@ -205,10 +250,11 @@ func (p *runtimeLBEnsurer) listLB(ctx context.Context, clusterName string) (*lbC
 
 // createLB pulls the haproxy image if needed, then creates and starts the
 // LB container with the fixed publish.
-func (p *runtimeLBEnsurer) createLB(ctx context.Context, clusterName string, hostPort int) error {
+func (p *runtimeLBEnsurer) createLB(ctx context.Context, clusterName string,
+	hostPort int) (string, error) {
 	pullBody, err := p.runtime.ImagePull(ctx, dockerLBImage, dockerimage.PullOptions{})
 	if err != nil {
-		return fmt.Errorf("failed to pull LB image: %w", err)
+		return "", fmt.Errorf("failed to pull LB image: %w", err)
 	}
 
 	// The pull response must be drained for the pull to complete.
@@ -216,11 +262,11 @@ func (p *runtimeLBEnsurer) createLB(ctx context.Context, clusterName string, hos
 	closeErr := pullBody.Close()
 
 	if copyErr != nil {
-		return fmt.Errorf("failed to drain LB image pull: %w", copyErr)
+		return "", fmt.Errorf("failed to drain LB image pull: %w", copyErr)
 	}
 
 	if closeErr != nil {
-		return fmt.Errorf("failed to close LB image pull: %w", closeErr)
+		return "", fmt.Errorf("failed to close LB image pull: %w", closeErr)
 	}
 
 	portSpec := nat.Port(strconv.Itoa(dockerLBContainerPort) + "/tcp")
@@ -249,23 +295,39 @@ func (p *runtimeLBEnsurer) createLB(ctx context.Context, clusterName string, hos
 
 	created, err := p.runtime.ContainerCreate(ctx, config, hostConfig, networkingConfig, nil, clusterName+"-lb")
 	if err != nil {
-		return fmt.Errorf("failed to create LB container: %w", err)
+		return "", fmt.Errorf("failed to create LB container: %w", err)
 	}
 
 	err = p.runtime.ContainerStart(ctx, created.ID, dockercontainer.StartOptions{})
 	if err != nil {
-		return fmt.Errorf("failed to start LB container: %w", err)
+		return "", fmt.Errorf("failed to start LB container: %w", err)
 	}
 
-	return nil
+	inspected, err := p.runtime.ContainerInspect(ctx, created.ID)
+	if err != nil {
+		return "", fmt.Errorf("failed to inspect LB container: %w", err)
+	}
+
+	return lbNetworkIP(inspected), nil
+}
+
+// lbNetworkIP returns the container's IP on the kind network, or an empty
+// string when it has none yet.
+func lbNetworkIP(inspected dockercontainer.InspectResponse) string {
+	endpoint, ok := inspected.NetworkSettings.Networks[dockerKindNetwork]
+	if !ok {
+		return ""
+	}
+
+	return endpoint.IPAddress
 }
 
 // NewRuntimeLBEnsurer builds the production LBEnsurer from the environment
 // docker client.
 func NewRuntimeLBEnsurer() (LBEnsurer, error) {
-	cli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	cli, err := newDockerEnvClient()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create docker client: %w", err)
+		return nil, err
 	}
 
 	return &runtimeLBEnsurer{runtime: cli}, nil
