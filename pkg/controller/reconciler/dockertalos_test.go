@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -75,9 +75,7 @@ func dtScheme(t *testing.T) *runtime.Scheme {
 		corev1.AddToScheme, clusterv1.AddToScheme, infrav1.AddToScheme,
 	} {
 		err := add(scheme)
-		if err != nil {
-			t.Fatalf("adding to scheme: %v", err)
-		}
+		require.NoError(t, err, "adding to scheme")
 	}
 
 	return scheme
@@ -390,8 +388,27 @@ func TestDockerTalosReconcilerMissingObjectNoop(t *testing.T) {
 
 	reconciler, _ := newDtReconciler(t)
 
-	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{
+	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{
 		Namespace: testDtNamespace, Name: "nope",
 	})
-	require.True(t, apierrors.IsNotFound(err))
+	require.NoError(t, err)
+	assert.Equal(t, ctrl.Result{}, result)
+}
+
+func TestDockerTalosReconcilerWaitsForLBConfigBeforeBootstrap(t *testing.T) {
+	t.Parallel()
+
+	dockerMachine := dtDockerMachine()
+	dockerMachine.Labels = map[string]string{clusterv1.MachineControlPlaneLabel: ""}
+
+	reconciler, _ := newDtReconciler(t,
+		dockerMachine, dtMachine(), dtCluster(), dtBootstrapSecret())
+
+	result, err := dtReconcile(reconciler)
+	require.NoError(t, err)
+	assert.Equal(t, ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, result)
+
+	fetched := dtFetchDockerMachine(t, reconciler)
+	//nolint:staticcheck // SA1019: deprecated upstream, still the CAPD skip switch
+	assert.False(t, fetched.Spec.Bootstrapped, "bootstrapped must wait for LB configuration")
 }

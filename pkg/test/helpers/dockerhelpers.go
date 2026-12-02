@@ -151,13 +151,3 @@ func startDockerKommodityContainer(ctx context.Context) (tc.Container, *rest.Con
 	return kommodity, cfg, nil
 }
 
-// WaitForDockerMachinesRunning waits until every Machine of the release
-// reports phase Running.
-func WaitForDockerMachinesRunning(t *testing.T, cfg *rest.Config, releaseName string) {
-	t.Helper()
-
-	err := WaitForK8sResourceCreation(cfg,
-		"", releaseName, "cluster.x-k8s.io", "v1beta1", "machines",
-		"status.phase", "Running", dockerMachineRunningTimeout, 1)
-	require.NoError(t, err)
-}

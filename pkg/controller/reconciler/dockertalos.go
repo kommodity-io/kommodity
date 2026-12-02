@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kommodity-io/kommodity/pkg/logging"
+	"go.uber.org/zap"
 	dockerclient "github.com/docker/docker/client"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
@@ -49,6 +51,30 @@ const (
 
 	// dockerTalosProbeTimeout bounds a maintenance API probe attempt.
 	dockerTalosProbeTimeout = 10 * time.Second
+
+	// dockerProviderIDPrefix matches CAPD's providerID format
+	// (docker:////<containerName>).
+	dockerProviderIDPrefix = "docker:////"
+
+	// dockerTalosReasonConfigApplied is the condition reason once the
+	// machine configuration is applied.
+	dockerTalosReasonConfigApplied = "ConfigApplied"
+
+	// dockerTalosReasonApplyFailed is the condition reason when applying
+	// the machine configuration failed.
+	dockerTalosReasonApplyFailed = "ApplyFailed"
+
+	// dockerTalosReasonWaitingForContainer is the condition reason while
+	// the machine container has not been created yet.
+	dockerTalosReasonWaitingForContainer = "WaitingForContainer"
+
+	// dockerTalosReasonWaitingForMaintenanceAPI is the condition reason while
+	// the node's maintenance API is not answering yet.
+	dockerTalosReasonWaitingForMaintenanceAPI = "WaitingForMaintenanceAPI"
+
+	// dockerMachineKind is the infrastructure reference kind this
+	// reconciler handles.
+	dockerMachineKind = "DockerMachine"
 )
 
 // TalosMaintenanceClient is the docker-talos apply seam: it reaches a
@@ -89,7 +115,8 @@ func (r *DockerTalosReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	err := r.Get(ctx, req.NamespacedName, dockerMachine)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return ctrl.Result{}, fmt.Errorf("failed to get DockerMachine %s: %w", req.NamespacedName, err)
+			// Deleted meanwhile; nothing to adopt.
+			return ctrl.Result{}, nil
 		}
 
 		return ctrl.Result{}, fmt.Errorf("failed to get DockerMachine %s: %w", req.NamespacedName, err)
@@ -154,7 +181,7 @@ func (r *DockerTalosReconciler) machineToDockerMachines(_ context.Context, o cli
 		return nil
 	}
 
-	if machine.Spec.InfrastructureRef.Kind != "DockerMachine" || machine.Spec.InfrastructureRef.Name == "" {
+	if machine.Spec.InfrastructureRef.Kind != dockerMachineKind || machine.Spec.InfrastructureRef.Name == "" {
 		return nil
 	}
 
@@ -191,7 +218,7 @@ func (r *DockerTalosReconciler) reconcileAdoption(
 	dockerMachine *infrav1.DockerMachine,
 	machine *clusterv1.Machine,
 ) (ctrl.Result, error) {
-	logger := ctrl.LoggerFrom(ctx)
+	if machine.Spec.Bootstrap.DataSecretName == nil {
 
 	if machine.Spec.Bootstrap.DataSecretName == nil {
 		return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, nil
@@ -228,18 +255,33 @@ func (r *DockerTalosReconciler) reconcileAdoption(
 
 	if containerIP == "" {
 		// CAPD has not created the machine container yet.
-		return r.markWaiting(ctx, dockerMachine, "WaitingForContainer", "machine container not created yet")
+		return r.markWaiting(ctx, dockerMachine, dockerTalosReasonWaitingForContainer, "machine container not created yet")
 	}
 
 	address := net.JoinHostPort(containerIP, strconv.Itoa(dockerTalosMaintenancePort))
 
-	err = r.Talos.Probe(ctx, containerName, address)
+	return r.applyAndRecord(ctx, dockerMachine, containerName, address, config, hash)
+}
+
+// applyAndRecord probes the maintenance API, applies the machine config, and
+// records the applied hash before any bootstrapped flip.
+func (r *DockerTalosReconciler) applyAndRecord(
+	ctx context.Context,
+	dockerMachine *infrav1.DockerMachine,
+	containerName string,
+	address string,
+	config []byte,
+	hash string,
+) (ctrl.Result, error) {
+	logger := logging.FromContext(ctx)
+
+	err := r.Talos.Probe(ctx, containerName, address)
 	if err != nil {
 		// Node not answering maintenance API yet (still booting) — or already
 		// adopted (config applied earlier, API now mTLS-only). The second
 		// case carries our hash annotation, which differs only on config
 		// changes, so a plain probe failure here means: still booting.
-		return r.markWaiting(ctx, dockerMachine, "WaitingForMaintenanceAPI", err.Error())
+		return r.markWaiting(ctx, dockerMachine, dockerTalosReasonWaitingForMaintenanceAPI, err.Error())
 	}
 
 	err = r.Talos.Apply(ctx, containerName, address, config)
@@ -247,7 +289,10 @@ func (r *DockerTalosReconciler) reconcileAdoption(
 		return r.markApplyFailed(ctx, dockerMachine, err)
 	}
 
-	logger.Info("applied Talos machine configuration", "machine", machine.Name, "address", address)
+	logger.Info("applied Talos machine configuration",
+		zap.String("address", address),
+		zap.String("configSHA", hash),
+	)
 
 	// Record the hash before flipping bootstrapped: a crash between the two
 	// leaves the hash annotation, and the next reconcile re-probes and
@@ -265,11 +310,20 @@ func (r *DockerTalosReconciler) reconcileAdoption(
 // copy addresses to the Machine, which unblocks TCCP's etcd bootstrap. CAPD
 // itself gates providerID on ControlPlaneInitialized (a kubeadm-flow
 // requirement), which would deadlock a Talos first control plane.
+//
+// Control plane machines wait for CAPD's machine backend to have added the
+// machine container to the load balancer first: once providerID is set, that
+// backend returns early and would never write the LB's haproxy config.
 func (r *DockerTalosReconciler) ensureBootstrapped(
 	ctx context.Context,
 	dockerMachine *infrav1.DockerMachine,
 	containerName string,
 ) (ctrl.Result, error) {
+	_, isControlPlane := dockerMachine.Labels[clusterv1.MachineControlPlaneLabel]
+	if isControlPlane && !dockerMachine.Status.LoadBalancerConfigured {
+		return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, nil
+	}
+
 	//nolint:staticcheck // SA1019: deprecated upstream, still the CAPD skip switch
 	if dockerMachine.Spec.Bootstrapped {
 		return ctrl.Result{}, nil
@@ -282,7 +336,7 @@ func (r *DockerTalosReconciler) ensureBootstrapped(
 
 	if updated.Spec.ProviderID == nil {
 		// Same format as CAPD's externalMachine.ProviderID().
-		providerID := "docker:////" + containerName
+		providerID := dockerProviderIDPrefix + containerName
 		updated.Spec.ProviderID = &providerID
 	}
 
@@ -294,7 +348,7 @@ func (r *DockerTalosReconciler) ensureBootstrapped(
 
 	return ctrl.Result{}, r.applyCondition(ctx, updated, metav1.Condition{
 		Status: metav1.ConditionTrue,
-		Reason: "ConfigApplied",
+		Reason: dockerTalosReasonConfigApplied,
 	})
 }
 
@@ -347,15 +401,14 @@ func (r *DockerTalosReconciler) markApplyFailed(
 ) (ctrl.Result, error) {
 	err := r.applyCondition(ctx, dockerMachine, metav1.Condition{
 		Status:  metav1.ConditionFalse,
-		Reason:  "ApplyFailed",
+		Reason:  dockerTalosReasonApplyFailed,
 		Message: applyErr.Error(),
 	})
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter},
-		fmt.Errorf("failed to apply Talos machine configuration: %w", applyErr)
+	return ctrl.Result{}, fmt.Errorf("failed to apply Talos machine configuration: %w", applyErr)
 }
 
 // applyCondition persists a TalosConfigApplied condition on the DockerMachine.

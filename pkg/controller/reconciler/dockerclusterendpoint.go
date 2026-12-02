@@ -93,7 +93,7 @@ func (r *DockerClusterLBReconciler) SetupWithManager(
 	opt ctrlcontroller.Options,
 ) error {
 	if r.Client == nil || r.LBs == nil {
-		return fmt.Errorf("docker-cluster-lb reconciler: %w", ErrDockerTalosMissingDependency)
+		return fmt.Errorf("docker-cluster-lb reconciler: %w", ErrLBReconcilerMissingDependency)
 	}
 
 	err := ctrl.NewControllerManagedBy(mgr).
