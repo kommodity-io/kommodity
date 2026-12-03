@@ -89,14 +89,14 @@ func (b ByotInfra) Overrides() map[string]any {
 		"kommodity.provider.byot.controlPlaneEndpoint.host": b.ControlPlaneEndpointHost,
 		"kommodity.provider.byot.controlPlaneEndpoint.port": int64(b.ControlPlaneEndpointPort),
 
-		helmKeyControlPlaneReplicas: int64(1),
+		helmKeyControlPlaneReplicas:               int64(1),
 		"kommodity.controlplane.resources.cpu":    b.CPU,
 		"kommodity.controlplane.resources.memory": b.Memory,
 		"kommodity.controlplane.os.disk.type":     b.DiskType,
 		"kommodity.controlplane.os.disk.size":     b.DiskSize,
 		"kommodity.controlplane.strategicPatches": talosInDockerPatch(),
 
-		helmKeyNodePoolReplicas: int64(1),
+		helmKeyNodePoolReplicas:                        int64(1),
 		"kommodity.nodepools.default.resources.cpu":    b.CPU,
 		"kommodity.nodepools.default.resources.memory": b.Memory,
 		"kommodity.nodepools.default.os.disk.type":     b.DiskType,

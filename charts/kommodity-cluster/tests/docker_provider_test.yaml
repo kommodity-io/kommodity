@@ -1,0 +1,54 @@
+suite: test creation of resources for the Docker provider
+release:
+  name: test-cluster
+  namespace: default
+templates:
+  - templates/*
+tests:
+  - it: should render the DockerCluster without a pinned endpoint
+    template: templates/provider/docker/cluster.yaml
+    set:
+      kommodity:
+        provider:
+          name: Docker
+    asserts:
+      - isKind:
+          of: DockerCluster
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: spec.controlPlaneEndpoint
+      - equal:
+          path: spec.loadBalancer.customHAProxyConfigTemplateRef.name
+          value: "test-cluster-loadbalancer-config"
+
+  - it: should not stamp node-cidr annotation on public default
+    template: templates/provider/capi/cluster.yaml
+    set:
+      kommodity:
+        provider:
+          name: Docker
+    asserts:
+      - notExists:
+          path: metadata.annotations["kommodity.io/node-cidr"]
+
+  - it: should render the custom HAProxy config template ConfigMap
+    template: templates/provider/docker/loadbalancer-config.yaml
+    set:
+      kommodity:
+        provider:
+          name: Docker
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - matchRegex:
+          path: data.value
+          pattern: "backend kube-apiservers"
+      - matchRegex:
+          path: data.value
+          pattern: "server {{"
+      - notMatchRegex:
+          path: data.value
+          pattern: "httpchk"

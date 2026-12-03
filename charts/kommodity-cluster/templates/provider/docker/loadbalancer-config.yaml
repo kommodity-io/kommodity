@@ -1,0 +1,16 @@
+{{- if eq .Values.kommodity.provider.name "Docker" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-loadbalancer-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: kommodity
+# Custom HAProxy config template consumed by CAPD via
+# DockerCluster.spec.loadBalancer.customHAProxyConfigTemplateRef.
+# The template is kept as a raw file so helm does not interpolate the
+# Go template placeholders CAPD substitutes at runtime.
+data:
+  value: |-
+{{ .Files.Get "files/haproxy.cfg.tmpl" | indent 4 }}
+{{- end }}

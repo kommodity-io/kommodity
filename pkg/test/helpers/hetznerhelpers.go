@@ -36,8 +36,8 @@ func (h HetznerInfra) ValuesFile() string { return hetznerValuesFile }
 // independent of the example values file.
 func (h HetznerInfra) Overrides() map[string]any {
 	return map[string]any{
-		helmKeyNodePoolSKU:          hetznerTestSKU,
-		helmKeyControlPlaneSKU:      hetznerTestSKU,
+		helmKeyNodePoolSKU:     hetznerTestSKU,
+		helmKeyControlPlaneSKU: hetznerTestSKU,
 		// int64: unstructured.SetNestedField rejects plain int values.
 		helmKeyControlPlaneReplicas: int64(hetznerTestControlPlanes),
 		helmKeyNodePoolReplicas:     int64(hetznerTestWorkers),

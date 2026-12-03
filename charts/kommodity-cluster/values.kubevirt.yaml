@@ -57,6 +57,10 @@ kommodity:
 
   network:
     ipv4:
+      # KubeVirt VMs live on pod networks, not the node network posture
+      # model; keep the private-cloud default from the chart's
+      # `network.ipv4.public` change out.
+      public: false
       nodeCIDR: <REPLACE-ME> # Range for Kubevirt VM pods (needs to be adjusted).
     cluster:
       # interfaceType: bridge # Valid values listed in https://kubevirt.io/user-guide/network/interfaces_and_networks/#interfaces (default: bridge)
