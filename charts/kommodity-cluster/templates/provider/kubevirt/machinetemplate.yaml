@@ -4,9 +4,15 @@
 {{- $config := dig "kubevirt" (dict) .Values.kommodity.provider | default (dict) }}
 {{- $defaultStorageClass := dig "storageClassName" "" $config -}}
 {{- $accessModes := dig "volumeAccessModes" (list "ReadWriteOnce") $config -}}
+{{- if not (kindIs "slice" $accessModes) }}
+{{- fail "kommodity.provider.kubevirt.volumeAccessModes: must be a list of access modes" }}
+{{- else if empty $accessModes }}
+{{- fail "kommodity.provider.kubevirt.volumeAccessModes: must not be empty" }}
+{{- else }}
 {{- range $mode := $accessModes }}
 {{- if not (has $mode (list "ReadWriteOnce" "ReadOnlyMany" "ReadWriteMany")) }}
 {{- fail (printf "kommodity.provider.kubevirt.volumeAccessModes: invalid access mode %q; valid values: ReadWriteOnce, ReadOnlyMany, ReadWriteMany" $mode) }}
+{{- end }}
 {{- end }}
 {{- end -}}
 {{- $cpSku := dig "sku" "" .Values.kommodity.controlplane -}}

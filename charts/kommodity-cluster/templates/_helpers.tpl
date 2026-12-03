@@ -243,6 +243,12 @@ Any values that should trigger a new Machine template when changed should be add
 {{- $kubevirt := dig "kubevirt" (dict) .allValues.kommodity.provider | default (dict) -}}
 {{- $effectiveEvictionStrategy := default "LiveMigrateIfPossible" (dig "evictionStrategy" "" $kubevirt) -}}
 {{- $_ := set $data "evictionStrategy" $effectiveEvictionStrategy -}}
+{{- /* Non-default effective access modes must roll the template name: infra templates
+are immutable and access modes are baked into each DataVolume. */ -}}
+{{- $effectiveAccessModes := dig "volumeAccessModes" (list "ReadWriteOnce") $kubevirt -}}
+{{- if not (deepEqual $effectiveAccessModes (list "ReadWriteOnce")) -}}
+{{- $_ := set $data "volumeAccessModes" $effectiveAccessModes -}}
+{{- end -}}
 {{- if (dig "spreadAcrossHosts" false .poolValues) -}}
 {{- $_ := set $data "spreadAcrossHosts" true -}}
 {{- end -}}
