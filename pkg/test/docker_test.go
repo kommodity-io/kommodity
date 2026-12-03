@@ -30,6 +30,9 @@ func TestDockerClusterFullFlow(t *testing.T) {
 	ctx := context.Background()
 
 	env := helpers.SetupDockerContainers(t)
+	env.ClusterName = dockerClusterName
+
+	env.Namespace = dockerNamespace
 	defer env.Teardown()
 
 	helpers.InstallKommodityClusterChartDocker(t, env.KommodityCfg, dockerClusterName, dockerNamespace)

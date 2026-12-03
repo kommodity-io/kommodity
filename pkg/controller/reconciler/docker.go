@@ -42,14 +42,13 @@ func setupDocker(ctx context.Context, manager ctrl.Manager,
 	clusterCache clustercache.ClusterCache, opt ctrlcontroller.Options) error {
 	logger := logging.FromContext(ctx)
 
+	// Construction only: the docker client does not dial the daemon, so
+	// cloud-only installations without a Docker daemon still come up.
+	// The daemon is first touched when a DockerCluster is reconciled
+	// (ensureKindNetwork in the LB reconciler).
 	runtimeClient, err := container.NewDockerClient()
 	if err != nil {
 		return fmt.Errorf("failed to create docker client: %w", err)
-	}
-
-	err = ensureKindNetwork(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to ensure %q docker network: %w", dockerKindNetwork, err)
 	}
 
 	logger.Info("Setting up DockerCluster controller")
@@ -65,7 +64,6 @@ func setupDocker(ctx context.Context, manager ctrl.Manager,
 	if err != nil {
 		return fmt.Errorf("failed to setup DockerMachine controller: %w", err)
 	}
-
 
 	logger.Info("Setting up Docker Talos bootstrap controller")
 
@@ -135,26 +133,45 @@ func setupDockerTalosWithManager(ctx context.Context, manager ctrl.Manager,
 // ensureKindNetwork creates the docker network upstream CAPD hardcodes if it
 // is missing. Idempotent: an existing network is left untouched.
 func ensureKindNetwork(ctx context.Context) error {
+	_, err := DockerNetworkCIDRs(ctx)
+
+	return err
+}
+
+// DockerNetworkCIDRs ensures the docker network upstream CAPD hardcodes
+// (DefaultNetwork = "kind") exists and returns its subnets. Used both to
+// make the network available before the first container is created and to
+// exclude the subnets from the process proxy environment, so containers
+// created by in-process CAPD controllers bypass the proxy.
+func DockerNetworkCIDRs(ctx context.Context) ([]string, error) {
 	cli, err := newDockerEnvClient()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	defer cli.Close() //nolint:errcheck // setup-only client; close failure is not actionable
+	defer cli.Close() //nolint:errcheck // short-lived client; close failure is not actionable
 
-	_, err = cli.NetworkInspect(ctx, dockerKindNetwork, network.InspectOptions{})
-	if err == nil {
-		return nil
-	}
-
-	_, err = cli.NetworkCreate(ctx, dockerKindNetwork, network.CreateOptions{
-		Driver: "bridge",
-	})
+	inspect, err := cli.NetworkInspect(ctx, dockerKindNetwork, network.InspectOptions{})
 	if err != nil {
-		return fmt.Errorf("failed to create network: %w", err)
+		_, err = cli.NetworkCreate(ctx, dockerKindNetwork, network.CreateOptions{
+			Driver: "bridge",
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create network: %w", err)
+		}
+
+		inspect, err = cli.NetworkInspect(ctx, dockerKindNetwork, network.InspectOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("failed to inspect network after creation: %w", err)
+		}
 	}
 
-	return nil
+	cidrs := make([]string, 0, len(inspect.IPAM.Config))
+	for _, cfg := range inspect.IPAM.Config {
+		cidrs = append(cidrs, cfg.Subnet)
+	}
+
+	return cidrs, nil
 }
 
 // newDockerEnvClient builds an environment-configured docker client with
@@ -199,8 +216,9 @@ func setupDockerClusterLBWithManager(ctx context.Context, manager ctrl.Manager,
 	}
 
 	err = (&DockerClusterLBReconciler{
-		Client: manager.GetClient(),
-		LBs:    lbs,
+		Client:        manager.GetClient(),
+		LBs:           lbs,
+		EnsureNetwork: ensureKindNetwork,
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup docker cluster LB: %w", err)

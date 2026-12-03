@@ -39,15 +39,24 @@ type fakeMaintenanceClient struct {
 	probeErr error
 	applyErr error
 
-	probed     bool
-	applied    bool
-	appliedCfg []byte
+	probedAuth   bool
+	authProbeErr error
+	probed       bool
+	applied      bool
+	appliedCfg   []byte
 }
 
 func (f *fakeMaintenanceClient) Probe(_ context.Context, _ string, _ string) error {
 	f.probed = true
 
 	return f.probeErr
+}
+
+func (f *fakeMaintenanceClient) ProbeAuthenticated(
+	_ context.Context, _ string, _ string, _ []byte) error {
+	f.probedAuth = true
+
+	return f.authProbeErr
 }
 
 func (f *fakeMaintenanceClient) Apply(_ context.Context, _ string, _ string, config []byte) error {
@@ -87,6 +96,16 @@ func dtBootstrapSecret() *corev1.Secret {
 		Name:      testDtMachineName + "-bootstrap-data",
 		Data: map[string][]byte{
 			"value": []byte(testDtConfig),
+		},
+	}
+}
+
+func dtTalosConfigSecret() *corev1.Secret {
+	return &corev1.Secret{
+		Namespace: testDtNamespace,
+		Name:      testDtClusterName + "-talosconfig",
+		Data: map[string][]byte{
+			"talosconfig": []byte("kind: talosconfig"),
 		},
 	}
 }
@@ -280,6 +299,77 @@ func TestDockerTalosReconcilerWaitsForMaintenanceAPI(t *testing.T) {
 	require.NotNil(t, condition)
 	assert.Equal(t, corev1.ConditionFalse, condition.Status)
 	assert.Equal(t, "WaitingForMaintenanceAPI", condition.Reason)
+}
+
+func TestDockerTalosReconcilerRecoversAdoptionAfterUnrecordedApply(t *testing.T) {
+	t.Parallel()
+
+	// Apply succeeded, then the process crashed before recording the hash
+	// annotation: the node left maintenance mode (insecure probe fails)
+	// but answers the cluster's talosconfig. The next reconcile must
+	// complete the adoption without re-applying.
+	reconciler, maintenanceClient := newDtReconciler(t,
+		dtDockerMachine(), dtMachine(), dtCluster(),
+		dtBootstrapSecret(), dtTalosConfigSecret())
+	maintenanceClient.probeErr = errTestProbeRefused
+
+	result, err := dtReconcile(reconciler)
+	require.NoError(t, err)
+
+	assert.True(t, maintenanceClient.probedAuth, "recovery must probe with the cluster talosconfig")
+	assert.False(t, maintenanceClient.applied, "recovery must not re-apply")
+
+	fetched := dtFetchDockerMachine(t, reconciler)
+	assert.Equal(t, configSHA([]byte(testDtConfig)),
+		fetched.Annotations[DockerTalosAppliedConfigSHAAnnotation])
+	//nolint:staticcheck // SA1019: deprecated upstream, still the CAPD skip switch
+	assert.True(t, fetched.Spec.Bootstrapped, "recovery must complete the adoption")
+	assert.True(t, fetched.Status.Ready)
+	assert.NotZero(t, result.RequeueAfter)
+}
+
+func TestDockerTalosReconcilerWaitsWhenNodeUnreachableOnBothProbes(t *testing.T) {
+	t.Parallel()
+
+	// Node answers neither probe (still booting): wait, don't recover.
+	reconciler, maintenanceClient := newDtReconciler(t,
+		dtDockerMachine(), dtMachine(), dtCluster(),
+		dtBootstrapSecret(), dtTalosConfigSecret())
+	maintenanceClient.probeErr = errTestProbeRefused
+	maintenanceClient.authProbeErr = errTestProbeRefused
+
+	result, err := dtReconcile(reconciler)
+	require.NoError(t, err)
+
+	assert.False(t, maintenanceClient.applied)
+	assert.Equal(t, dockerTalosRequeueAfter, result.RequeueAfter)
+
+	fetched := dtFetchDockerMachine(t, reconciler)
+	//nolint:staticcheck // SA1019: deprecated upstream, still the CAPD skip switch
+	assert.False(t, fetched.Spec.Bootstrapped)
+
+	condition := dtCondition(fetched, DockerTalosConfigAppliedCondition)
+	require.NotNil(t, condition)
+	assert.Equal(t, "WaitingForMaintenanceAPI", condition.Reason)
+}
+
+func TestDockerTalosReconcilerSkipsPausedCluster(t *testing.T) {
+	t.Parallel()
+
+	pausedCluster := dtCluster()
+	pausedCluster.Spec.Paused = true
+
+	reconciler, maintenanceClient := newDtReconciler(t,
+		dtDockerMachine(), dtMachine(), pausedCluster, dtBootstrapSecret())
+
+	result, err := dtReconcile(reconciler)
+	require.NoError(t, err)
+	assert.False(t, maintenanceClient.applied, "paused cluster must not apply config")
+	assert.Equal(t, dockerTalosRequeueAfter, result.RequeueAfter)
+
+	fetched := dtFetchDockerMachine(t, reconciler)
+	//nolint:staticcheck // SA1019: deprecated upstream, still the CAPD skip switch
+	assert.False(t, fetched.Spec.Bootstrapped, "paused cluster must not flip bootstrapped")
 }
 
 func TestDockerTalosReconcilerApplyFailureSetsCondition(t *testing.T) {

@@ -2,12 +2,14 @@ package helpers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"testing"
 	"time"
 
 	dockercontainer "github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/filters"
 	dockernetwork "github.com/docker/docker/api/types/network"
 	dockerclient "github.com/docker/docker/client"
 	"github.com/stretchr/testify/require"
@@ -32,12 +34,19 @@ const (
 	dockerKommodityAPIPort   = "5000/tcp"
 	dockerKommodityProviders = "docker"
 
-	// dockerLBHostEndpoint is the LB container's fixed published host port;
-	// host processes reach the workload API through it.
-	dockerLBHostEndpoint = "127.0.0.1:6443"
-
 	// dockerTeardownTimeout bounds the kommodity container termination.
 	dockerTeardownTimeout = 30 * time.Second
+
+	// dockerContainerCleanupTimeout bounds the wait for the workload
+	// cluster's machine and load balancer containers to disappear.
+	dockerContainerCleanupTimeout = 3 * time.Minute
+
+	// dockerCleanupPollInterval paces the container cleanup wait.
+	dockerCleanupPollInterval = 2 * time.Second
+
+	// dockerLBLabelCluster is the kind label CAPD stamps on all containers
+	// belonging to one cluster (machine containers and the load balancer).
+	dockerLBLabelCluster = "io.x-k8s.kind.cluster"
 )
 
 // DockerInfra selects the chart's default values (Docker provider).
@@ -58,6 +67,11 @@ type DockerTestEnvironment struct {
 	Kommodity    tc.Container
 	KommodityCfg *rest.Config
 	Postgres     tc.Container
+	// ClusterName and Namespace identify the Helm release backing the
+	// workload cluster, so Teardown can uninstall it and wait for the
+	// CAPD-created containers to disappear.
+	ClusterName string
+	Namespace   string
 }
 
 // SetupDockerContainers boots the Docker-provider test environment. It
@@ -84,15 +98,73 @@ func SetupDockerContainers(t *testing.T) DockerTestEnvironment {
 	}
 }
 
-// Teardown terminates the test containers. CAPD machine containers are
-// garbage collected with the release; leftovers on the kind network are
-// acceptable test residue.
+// Teardown removes the workload cluster and its CAPD-created containers
+// (machine containers and the load balancer are separate host-daemon
+// containers; they survive their controller), then terminates the kommodity
+// and postgres test containers. Every step is best-effort so a failure in
+// an earlier step cannot leak the rest.
 func (e DockerTestEnvironment) Teardown() {
-	ctx, cancel := context.WithTimeout(context.Background(), dockerTeardownTimeout)
+	ctx := context.Background()
+
+	if e.ClusterName != "" && e.KommodityCfg != nil {
+		uninstallDockerWorkloadCluster(ctx, e.KommodityCfg, e.ClusterName, e.Namespace)
+		waitForDockerClusterContainersGone(ctx, e.ClusterName)
+	}
+
+	teardownCtx, cancel := context.WithTimeout(ctx, dockerTeardownTimeout)
 	defer cancel()
 
-	_ = e.Kommodity.Terminate(ctx) // best-effort teardown
-	_ = e.Postgres.Terminate(ctx)  // best-effort teardown
+	_ = e.Kommodity.Terminate(teardownCtx) // best-effort teardown
+	_ = e.Postgres.Terminate(teardownCtx)  // best-effort teardown
+}
+
+// uninstallDockerWorkloadCluster best-effort deletes the workload Cluster;
+// CAPI's cascading deletion removes the machines and lets CAPD garbage
+// collect the machine and load balancer containers.
+func uninstallDockerWorkloadCluster(ctx context.Context, cfg *rest.Config,
+	clusterName string, namespace string) {
+	clientset, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return
+	}
+
+	_ = clientset.ResourceV1().RESTClient().
+		Delete().
+		AbsPath("/apis/cluster.x-k8s.io/v1beta1",
+			"namespaces", namespace, "clusters", clusterName).
+		Do(ctx).Error()
+}
+
+// waitForDockerClusterContainersGone waits for the cluster's containers
+// (machine containers and the load balancer, identified by the kind labels
+// CAPD stamps) to disappear, so a later run with the same cluster name does
+// not fight stale state or an occupied host port.
+func waitForDockerClusterContainersGone(ctx context.Context, clusterName string) {
+	cli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv,
+		dockerclient.WithAPIVersionNegotiation())
+	if err != nil {
+		return
+	}
+
+	defer cli.Close() //nolint:errcheck // best-effort cleanup client
+
+	listFilter := filters.NewArgs(
+		filters.Arg("label", dockerLBLabelCluster+"="+clusterName),
+	)
+
+	deadline := time.Now().Add(dockerContainerCleanupTimeout)
+
+	for time.Now().Before(deadline) {
+		summaries, listErr := cli.ContainerList(ctx, dockercontainer.ListOptions{
+			All:     true,
+			Filters: listFilter,
+		})
+		if listErr == nil && len(summaries) == 0 {
+			return
+		}
+
+		time.Sleep(dockerCleanupPollInterval)
+	}
 }
 
 // ensureDockerKindNetwork mirrors kommodity's ensureKindNetwork for the test
@@ -168,7 +240,8 @@ func startDockerKommodityContainer(ctx context.Context) (tc.Container, *rest.Con
 }
 
 // WaitForDockerWorkloadClusterReady waits for the workload cluster API to
-// answer, dialing the LB's fixed published host port instead of the
+// answer, dialing the LB's host-published endpoint (annotation
+// kommodity.io/docker-lb-host-endpoint on the DockerCluster) instead of the
 // kubeconfig's LB container IP (unreachable from a macOS host; the podman
 // VM's docker bridge IPs are not host-routed).
 func WaitForDockerWorkloadClusterReady(ctx context.Context, cfg *rest.Config,
@@ -180,6 +253,11 @@ func WaitForDockerWorkloadClusterReady(ctx context.Context, cfg *rest.Config,
 
 	err = k8s_wait.PollUntilContextTimeout(ctx, pollInterval, timeout, true,
 		func(pollCtx context.Context) (bool, error) {
+			hostEndpoint, err := dockerLBHostEndpoint(pollCtx, clientset, clusterName, namespace)
+			if err != nil {
+				return false, nil //nolint:nilerr // LB not ensured yet; expected poll retry
+			}
+
 			secret, err := clientset.CoreV1().Secrets(namespace).Get(
 				pollCtx, clusterName+"-kubeconfig", metav1.GetOptions{})
 			if apierrors.IsNotFound(err) {
@@ -195,7 +273,7 @@ func WaitForDockerWorkloadClusterReady(ctx context.Context, cfg *rest.Config,
 				return false, fmt.Errorf("failed to parse workload kubeconfig: %w", err)
 			}
 
-			workloadCfg.Host = "https://" + dockerLBHostEndpoint
+			workloadCfg.Host = "https://" + hostEndpoint
 			workloadCfg.Timeout = workloadAPIRequestTimeout
 
 			workloadClient, err := kubernetes.NewForConfig(workloadCfg)
@@ -218,4 +296,36 @@ func WaitForDockerWorkloadClusterReady(ctx context.Context, cfg *rest.Config,
 	}
 
 	return nil
+}
+
+// dockerLBHostEndpoint reads the LB's host-published endpoint annotation from
+// the workload DockerCluster.
+func dockerLBHostEndpoint(ctx context.Context, clientset *kubernetes.Clientset,
+	clusterName string, namespace string) (string, error) {
+	dockerCluster, err := clientset.ResourceV1().RESTClient().
+		Get().
+		AbsPath("/apis/infrastructure.cluster.x-k8s.io/v1beta1",
+			"namespaces", namespace, "dockerclusters", clusterName).
+		Do(ctx).Raw()
+	if err != nil {
+		return "", fmt.Errorf("failed to get DockerCluster %s: %w", clusterName, err)
+	}
+
+	var dockerClusterObj struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+
+	err = json.Unmarshal(dockerCluster, &dockerClusterObj)
+	if err != nil {
+		return "", fmt.Errorf("failed to decode DockerCluster %s: %w", clusterName, err)
+	}
+
+	endpoint := dockerClusterObj.Metadata.Annotations["kommodity.io/docker-lb-host-endpoint"]
+	if endpoint == "" {
+		return "", errLBHostEndpointMissing
+	}
+
+	return endpoint, nil
 }

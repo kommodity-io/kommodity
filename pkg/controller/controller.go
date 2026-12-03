@@ -156,18 +156,6 @@ func setupTalosProxy(ctx context.Context,
 		return nil
 	}
 
-	// CAPD machine containers inherit the process proxy environment (kind's
-	// node creation copies it), pointing Talos image pulls at a loopback
-	// proxy that does not exist in their network namespace. Docker machine
-	// containers are directly reachable, so the proxy is not needed.
-	if slices.Contains(kommodityConfig.InfrastructureProviders, config.ProviderDocker) {
-		logger := logging.FromContext(ctx)
-		logger.Info("Docker infrastructure provider enabled: skipping Talos proxy setup",
-			zap.String("reason", "machine containers would inherit the proxy environment"))
-
-		return nil
-	}
-
 	logger := logging.FromContext(ctx)
 	logger.Info("Setting up Talos proxy")
 
@@ -182,9 +170,27 @@ func setupTalosProxy(ctx context.Context,
 		return fmt.Errorf("failed to bind Talos proxy listener: %w", err)
 	}
 
+	// Docker machine and load balancer containers must not inherit the
+	// process proxy environment: the proxy listens on the kommodity host's
+	// loopback, which does not exist in the container's network namespace.
+	// Excluding the docker network's subnets from NO_PROXY makes upstream
+	// CAPD (which copies the proxy env, including NO_PROXY, into every
+	// container it creates) bypass the proxy for in-network traffic. The
+	// proxy stays up for the remaining, private cloud clusters.
 	err = talosproxy.SetProxyEnv(logging.FromContext(ctx), proxy.Addr())
 	if err != nil {
 		return fmt.Errorf("failed to set proxy environment variables: %w", err)
+	}
+
+	if slices.Contains(kommodityConfig.InfrastructureProviders, config.ProviderDocker) {
+		cidrs, cidrErr := reconciler.DockerNetworkCIDRs(ctx)
+		if cidrErr != nil {
+			logger.Warn("Could not exclude the docker network from the proxy environment; "+
+				"Docker machine containers may inherit the proxy env",
+				zap.Error(cidrErr))
+		} else {
+			talosproxy.AppendNoProxy(cidrs...)
+		}
 	}
 
 	err = manager.Add(proxy)

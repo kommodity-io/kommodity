@@ -3,12 +3,14 @@ package reconciler
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	infrav1 "sigs.k8s.io/cluster-api/test/infrastructure/docker/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -18,25 +20,39 @@ import (
 const (
 	testDceClusterName = "test-dce-cluster"
 	testDceLBIP        = "10.89.0.5"
+	testDceLBHostPort  = 49152
 )
 
 // fakeLBEnsurer records the LB container ensure calls.
 type fakeLBEnsurer struct {
 	ensureCalls []ensureCall
-	ensureIP    string
+	ensureState LBState
 	ensureErr   error
 }
 
 type ensureCall struct {
-	clusterName string
-	hostPort    int
+	clusterName  string
+	frontendPort int
+	hostPort     int
 }
 
 func (f *fakeLBEnsurer) EnsureLBContainer(_ context.Context,
-	clusterName string, hostPort int) (string, error) {
-	f.ensureCalls = append(f.ensureCalls, ensureCall{clusterName: clusterName, hostPort: hostPort})
+	clusterName string, frontendPort int, hostPort int) (LBState, error) {
+	f.ensureCalls = append(f.ensureCalls, ensureCall{
+		clusterName:  clusterName,
+		frontendPort: frontendPort,
+		hostPort:     hostPort,
+	})
 
-	return f.ensureIP, f.ensureErr
+	if f.ensureErr != nil {
+		return LBState{}, f.ensureErr
+	}
+
+	if f.ensureState.HostPort == 0 {
+		return LBState{NetworkIP: f.ensureState.NetworkIP}, f.ensureErr
+	}
+
+	return f.ensureState, f.ensureErr
 }
 
 func dceDockerCluster(host string, port int) *infrav1.DockerCluster {
@@ -55,7 +71,7 @@ func dceDockerCluster(host string, port int) *infrav1.DockerCluster {
 func newDceReconciler(t *testing.T, lbs LBEnsurer, objs ...client.Object) (*DockerClusterLBReconciler, *fakeLBEnsurer) {
 	t.Helper()
 
-	fakeLB := &fakeLBEnsurer{ensureIP: testDceLBIP}
+	fakeLB := &fakeLBEnsurer{ensureState: LBState{NetworkIP: testDceLBIP, HostPort: testDceLBHostPort}}
 	if lbs == nil {
 		lbs = fakeLB
 	}
@@ -104,11 +120,15 @@ func TestDockerClusterLBReconcilerCreatesLBAndRecordsEndpoint(t *testing.T) {
 
 	require.Len(t, lbs.ensureCalls, 1)
 	assert.Equal(t, testDceClusterName, lbs.ensureCalls[0].clusterName)
-	assert.Equal(t, dockerLBContainerPort, lbs.ensureCalls[0].hostPort)
+	assert.Equal(t, dockerLBDefaultFrontendPort, lbs.ensureCalls[0].frontendPort)
+	// No preset endpoint: docker assigns the host port.
+	assert.Equal(t, 0, lbs.ensureCalls[0].hostPort)
 
 	cluster := dceFetchCluster(t, reconciler)
 	assert.Equal(t, testDceLBIP, cluster.Spec.ControlPlaneEndpoint.Host)
-	assert.Equal(t, dockerLBContainerPort, cluster.Spec.ControlPlaneEndpoint.Port)
+	assert.Equal(t, dockerLBDefaultFrontendPort, cluster.Spec.ControlPlaneEndpoint.Port)
+	assert.Equal(t, "127.0.0.1:"+strconv.Itoa(testDceLBHostPort),
+		cluster.Annotations[DockerLBHostEndpointAnnotation])
 }
 
 func TestDockerClusterLBReconcilerKeepsPresetEndpoint(t *testing.T) {
@@ -121,10 +141,35 @@ func TestDockerClusterLBReconcilerKeepsPresetEndpoint(t *testing.T) {
 	assert.Equal(t, ctrl.Result{}, result)
 
 	require.Len(t, lbs.ensureCalls, 1)
+	// Preset endpoint: the frontend port is published on the same host port.
+	assert.Equal(t, 7443, lbs.ensureCalls[0].frontendPort)
 	assert.Equal(t, 7443, lbs.ensureCalls[0].hostPort)
 
 	cluster := dceFetchCluster(t, reconciler)
 	assert.Equal(t, "preset.example.com", cluster.Spec.ControlPlaneEndpoint.Host)
+}
+
+func TestDockerClusterLBReconcilerSkipsPausedCluster(t *testing.T) {
+	t.Parallel()
+
+	cluster := dceDockerCluster("", 0)
+	cluster.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: clusterv1.GroupVersion.String(),
+		Kind:       "Cluster",
+		Name:       "paused-cluster",
+	}}
+	pausedCluster := &clusterv1.Cluster{
+		Namespace: defaultNamespace,
+		Name:      "paused-cluster",
+		Spec:      clusterv1.ClusterSpec{Paused: true},
+	}
+
+	reconciler, lbs := newDceReconciler(t, nil, cluster, pausedCluster)
+
+	result, err := dceReconcile(reconciler)
+	require.NoError(t, err)
+	assert.Equal(t, ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, result)
+	assert.Empty(t, lbs.ensureCalls, "paused cluster must not touch the LB container")
 }
 
 func TestDockerClusterLBReconcilerRequeuesWhenIPPending(t *testing.T) {
@@ -158,7 +203,7 @@ func TestDockerClusterLBReconcilerPropagatesEnsureError(t *testing.T) {
 
 	ensureErr := assert.AnError
 
-	reconciler, _ := newDceReconciler(t, &fakeLBEnsurer{ensureIP: testDceLBIP, ensureErr: ensureErr},
+	reconciler, _ := newDceReconciler(t, &fakeLBEnsurer{ensureErr: ensureErr},
 		dceDockerCluster("", 0))
 
 	_, err := dceReconcile(reconciler)

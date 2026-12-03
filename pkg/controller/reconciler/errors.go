@@ -43,4 +43,7 @@ var (
 	// container does not exist yet (kommodity has not pre-created it, or
 	// it was removed).
 	ErrLBContainerNotFound = errors.New("lb container not found")
+	// ErrLBHostPortNotFound indicates the LB container has no published
+	// host port for its frontend port.
+	ErrLBHostPortNotFound = errors.New("lb host port not found")
 )

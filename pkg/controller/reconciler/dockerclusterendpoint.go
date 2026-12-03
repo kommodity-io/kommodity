@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 
 	dockercontainer "github.com/docker/docker/api/types/container"
@@ -14,17 +15,18 @@ import (
 	"github.com/docker/go-connections/nat"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	infrav1 "sigs.k8s.io/cluster-api/test/infrastructure/docker/api/v1beta1"
-
+	capiutil "sigs.k8s.io/cluster-api/util"
+	"sigs.k8s.io/cluster-api/util/annotations"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 )
 
 const (
-	// dockerLBContainerPort is the LB's frontend port inside the container.
-	// CAPD's haproxy binds the endpoint port, which the DockerCluster
-	// webhook defaults to this value.
-	dockerLBContainerPort = 6443
+	// dockerLBDefaultFrontendPort is the port CAPD's haproxy binds inside
+	// the LB container when the DockerCluster carries no preset endpoint
+	// port (the DockerCluster webhook defaults the spec port to 6443).
+	dockerLBDefaultFrontendPort = 6443
 
 	// dockerLBImage is the haproxy image CAPD uses for its load balancer;
 	// the pre-created container must match so CAPD can manage its config.
@@ -34,33 +36,54 @@ const (
 	dockerLBLabelCluster = "io.x-k8s.kind.cluster"
 	dockerLBLabelRole    = "io.x-k8s.kind.role"
 	dockerLBRoleValue    = "external-load-balancer"
+
+	// DockerLBHostEndpointAnnotation records the LB's host-published
+	// endpoint (host port) for host-side access; the control plane
+	// endpoint itself keeps the in-network address.
+	DockerLBHostEndpointAnnotation = "kommodity.io/docker-lb-host-endpoint"
 )
 
 // DockerClusterLBReconciler pre-creates the cluster's load balancer
-// container with a fixed host port publish. CAPD publishes the LB's
-// container port to a random host port; a fixed publish keeps the
-// endpoint stable for host-side access. Pre-creating the container makes
-// CAPD skip its own (random-port) creation: it finds the container by
-// the kind labels and only manages its haproxy configuration.
+// container. Upstream CAPD publishes the LB's frontend port to a random
+// host port; pre-creating the container with our own publish makes CAPD
+// skip its creation (it finds the container by the kind labels and only
+// manages the haproxy configuration). The reconciler also ensures the
+// docker network CAPD hardcodes exists before the first container lands.
 type DockerClusterLBReconciler struct {
 	client.Client
 
 	// LBs manages the load balancer container lifecycle. Required.
 	LBs LBEnsurer
+	// EnsureNetwork creates the docker network CAPD hardcodes when it is
+	// missing. Optional: production uses DockerNetworkCIDRs; tests may
+	// leave it nil to skip the daemon round-trip.
+	EnsureNetwork func(ctx context.Context) error
 }
 
-// LBEnsurer ensures the load balancer container exists with the expected
-// host port publish and reports the container's IP on the kind network;
-// it is a seam for tests.
+// LBState is the ensured LB container's network placement: the IP on the
+// kind network (in-cluster endpoint) and the host-published port for
+// host-side access.
+type LBState struct {
+	// NetworkIP is the container's IP on the kind network; empty while
+	// the container has not received an address yet.
+	NetworkIP string
+	// HostPort is the host-published port for the LB's frontend port.
+	HostPort int
+}
+
+// LBEnsurer ensures the load balancer container exists publishing the
+// given frontend port (host port 0 means docker-assigned random) and
+// reports its network IP and host port; it is a seam for tests.
 type LBEnsurer interface {
-	EnsureLBContainer(ctx context.Context, clusterName string, hostPort int) (string, error)
+	EnsureLBContainer(ctx context.Context, clusterName string,
+		frontendPort int, hostPort int) (LBState, error)
 }
 
 // Reconcile makes sure the LB container exists before CAPD's DockerCluster
-// reconciler would create it with a random host port, then records the
-// endpoint (LB IP + port) on the DockerCluster so kubeconfig, nodes, and
-// in-process controllers all reach the API server through the LB.
-// No-op once ensured.
+// reconciler would create it, then records the endpoint (LB IP + frontend
+// port) on the DockerCluster so kubeconfig, nodes, and in-process
+// controllers all reach the API server through the LB, plus the
+// host-published endpoint annotation for host-side access.
 func (r *DockerClusterLBReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	dockerCluster := &infrav1.DockerCluster{}
 
@@ -73,28 +96,25 @@ func (r *DockerClusterLBReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, nil
 	}
 
-	// The chart stamps no endpoint, so the fixed LB port comes from us.
-	hostPort := dockerCluster.Spec.ControlPlaneEndpoint.Port
-	if hostPort == 0 {
-		hostPort = dockerLBContainerPort
-	}
-
-	lbIP, err := r.LBs.EnsureLBContainer(ctx, dockerCluster.Name, hostPort)
+	paused, err := r.clusterPaused(ctx, dockerCluster)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to ensure LB container for %s: %w", dockerCluster.Name, err)
+		return ctrl.Result{}, err
 	}
 
-	if lbIP == "" {
-		// The LB exists but has no IP on the kind network yet.
+	if paused {
+		// Hold while paused; the requeue makes an unpause take effect
+		// even without a watch event.
 		return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, nil
 	}
 
-	err = r.recordEndpoint(ctx, dockerCluster, lbIP, hostPort)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to record LB endpoint for %s: %w", dockerCluster.Name, err)
+	if r.EnsureNetwork != nil {
+		err = r.EnsureNetwork(ctx)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to ensure %q docker network: %w", dockerKindNetwork, err)
+		}
 	}
 
-	return ctrl.Result{}, nil
+	return r.ensureLB(ctx, dockerCluster)
 }
 
 // SetupWithManager registers the docker-cluster LB reconciler.
@@ -120,23 +140,29 @@ func (r *DockerClusterLBReconciler) SetupWithManager(
 }
 
 // recordEndpoint patches the DockerCluster control plane endpoint to the
-// LB's network IP and the fixed LB port when either is unset. The CRD
+// LB's network IP and the frontend port when either is unset (the CRD
 // requires host and port together, so both are stamped in one patch;
-// CAPD's backend then sees a complete endpoint and keeps it.
+// CAPD's backend then sees a complete endpoint and keeps it), and records
+// the LB's host-published endpoint annotation for host-side access.
 func (r *DockerClusterLBReconciler) recordEndpoint(
 	ctx context.Context,
 	dockerCluster *infrav1.DockerCluster,
-	lbIP string,
-	port int,
+	lbState LBState,
+	frontendPort int,
 ) error {
-	if dockerCluster.Spec.ControlPlaneEndpoint.Host != "" &&
-		dockerCluster.Spec.ControlPlaneEndpoint.Port != 0 {
-		return nil
-	}
+	hostEndpoint := net.JoinHostPort("127.0.0.1", strconv.Itoa(lbState.HostPort))
 
 	updated := dockerCluster.DeepCopy()
-	updated.Spec.ControlPlaneEndpoint.Host = lbIP
-	updated.Spec.ControlPlaneEndpoint.Port = port
+	if updated.Annotations == nil {
+		updated.Annotations = map[string]string{}
+	}
+
+	if updated.Spec.ControlPlaneEndpoint.Host == "" {
+		updated.Spec.ControlPlaneEndpoint.Host = lbState.NetworkIP
+		updated.Spec.ControlPlaneEndpoint.Port = frontendPort
+	}
+
+	updated.Annotations[DockerLBHostEndpointAnnotation] = hostEndpoint
 
 	err := r.Patch(ctx, updated, client.MergeFrom(dockerCluster))
 	if err != nil {
@@ -144,6 +170,67 @@ func (r *DockerClusterLBReconciler) recordEndpoint(
 	}
 
 	return nil
+}
+
+// clusterPaused reports whether the reconciler should hold off: either the
+// owning CAPI Cluster is paused (spec.paused) or the DockerCluster carries
+// the cluster.x-k8s.io/paused annotation.
+func (r *DockerClusterLBReconciler) clusterPaused(
+	ctx context.Context,
+	dockerCluster *infrav1.DockerCluster,
+) (bool, error) {
+	owner, err := capiutil.GetOwnerCluster(ctx, r.Client, dockerCluster.ObjectMeta)
+	if err != nil {
+		return false, fmt.Errorf("failed to get owner Cluster of DockerCluster %s: %w",
+			client.ObjectKeyFromObject(dockerCluster), err)
+	}
+
+	if owner == nil {
+		return annotations.HasPaused(dockerCluster), nil
+	}
+
+	return annotations.IsPaused(owner, dockerCluster), nil
+}
+
+// ensureLB ensures the LB container and records its endpoint on the
+// DockerCluster.
+func (r *DockerClusterLBReconciler) ensureLB(
+	ctx context.Context,
+	dockerCluster *infrav1.DockerCluster,
+) (ctrl.Result, error) {
+	// CAPD's haproxy binds the DockerCluster endpoint port (webhook
+	// default 6443) inside the container; the host publish must map to
+	// that same frontend port or host traffic reaches nothing.
+	frontendPort := dockerCluster.Spec.ControlPlaneEndpoint.Port
+	if frontendPort == 0 {
+		frontendPort = dockerLBDefaultFrontendPort
+	}
+
+	// A preset endpoint host means the chart/user pinned the endpoint
+	// (e.g. a fixed host port); publish the same port on the host.
+	// Otherwise docker assigns a free host port, so several local
+	// clusters can run concurrently.
+	hostPort := 0
+	if dockerCluster.Spec.ControlPlaneEndpoint.Host != "" {
+		hostPort = frontendPort
+	}
+
+	lbState, err := r.LBs.EnsureLBContainer(ctx, dockerCluster.Name, frontendPort, hostPort)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to ensure LB container for %s: %w", dockerCluster.Name, err)
+	}
+
+	if lbState.NetworkIP == "" {
+		// The LB exists but has no IP on the kind network yet.
+		return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, nil
+	}
+
+	err = r.recordEndpoint(ctx, dockerCluster, lbState, frontendPort)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to record LB endpoint for %s: %w", dockerCluster.Name, err)
+	}
+
+	return ctrl.Result{}, nil
 }
 
 // runtimeLBEnsurer manages the LB container via the docker API.
@@ -170,33 +257,36 @@ type dockerRuntime interface {
 }
 
 // EnsureLBContainer creates the LB container if it is missing, or recreates
-// it when the published host port does not match the endpoint port. It
-// returns the container's IP on the kind network, or an empty string when
-// the container has no IP yet.
+// it when the published frontend port does not match. hostPort 0 lets
+// docker assign a free host port. It returns the container's network IP
+// (empty while the container has no address yet) and host port.
 func (p *runtimeLBEnsurer) EnsureLBContainer(ctx context.Context, clusterName string,
-	hostPort int) (string, error) {
-	existing, err := p.listLB(ctx, clusterName)
+	frontendPort int, hostPort int) (LBState, error) {
+	existing, err := p.listLB(ctx, clusterName, frontendPort)
 	if errors.Is(err, ErrLBContainerNotFound) {
 		// No container yet: create it below.
-		return p.createLB(ctx, clusterName, hostPort)
+		return p.createLB(ctx, clusterName, frontendPort, hostPort)
 	}
 
 	if err != nil {
-		return "", err
+		return LBState{}, err
 	}
 
-	if existing.hostPort == hostPort {
-		return existing.networkIP, nil
+	// The frontend binding always matches (a mismatched container was
+	// recreated above); only the host publish may drift when the caller
+	// moved from a pinned host port to a dynamic one.
+	if hostPort == 0 || existing.hostPort == hostPort {
+		return LBState{NetworkIP: existing.networkIP, HostPort: existing.hostPort}, nil
 	}
 
-	// Wrong port mapping: remove so it is recreated below; CAPD
+	// Wrong host port mapping: remove so it is recreated below; CAPD
 	// tolerates a missing container and rewrites the haproxy config.
 	err = p.runtime.ContainerRemove(ctx, existing.id, dockercontainer.RemoveOptions{Force: true})
 	if err != nil {
-		return "", fmt.Errorf("failed to remove mismatched LB container: %w", err)
+		return LBState{}, fmt.Errorf("failed to remove mismatched LB container: %w", err)
 	}
 
-	return p.createLB(ctx, clusterName, hostPort)
+	return p.createLB(ctx, clusterName, frontendPort, hostPort)
 }
 
 // lbContainerState is the resolved LB container view.
@@ -206,8 +296,13 @@ type lbContainerState struct {
 	networkIP string
 }
 
-// listLB returns the LB container state, or nil when it does not exist.
-func (p *runtimeLBEnsurer) listLB(ctx context.Context, clusterName string) (*lbContainerState, error) {
+// listLB returns the LB container state, or ErrLBContainerNotFound when it
+// does not exist or does not publish the expected frontend port.
+func (p *runtimeLBEnsurer) listLB(
+	ctx context.Context,
+	clusterName string,
+	frontendPort int,
+) (*lbContainerState, error) {
 	listFilter := filters.NewArgs(
 		filters.Arg("label", dockerLBLabelCluster+"="+clusterName),
 		filters.Arg("label", dockerLBLabelRole+"="+dockerLBRoleValue),
@@ -235,41 +330,68 @@ func (p *runtimeLBEnsurer) listLB(ctx context.Context, clusterName string) (*lbC
 		networkIP: lbNetworkIP(inspected),
 	}
 
-	portSpec := nat.Port(strconv.Itoa(dockerLBContainerPort) + "/tcp")
-	if bindings := inspected.HostConfig.PortBindings[portSpec]; len(bindings) > 0 {
-		parsed, parseErr := strconv.Atoi(bindings[0].HostPort)
-		if parseErr != nil {
-			return nil, fmt.Errorf("failed to parse LB host port %q: %w", bindings[0].HostPort, parseErr)
-		}
+	portSpec := nat.Port(strconv.Itoa(frontendPort) + "/tcp")
 
-		state.hostPort = parsed
+	bindings, ok := inspected.HostConfig.PortBindings[portSpec]
+	if !ok || len(bindings) == 0 {
+		// Container exists but does not publish the frontend port CAPD's
+		// haproxy binds; treat as absent so it is recreated.
+		return nil, ErrLBContainerNotFound
+	}
+
+	state.hostPort, err = lbHostPort(inspected, portSpec)
+	if err != nil {
+		return nil, err
 	}
 
 	return state, nil
 }
 
-// createLB pulls the haproxy image if needed, then creates and starts the
-// LB container with the fixed publish.
-func (p *runtimeLBEnsurer) createLB(ctx context.Context, clusterName string,
-	hostPort int) (string, error) {
-	pullBody, err := p.runtime.ImagePull(ctx, dockerLBImage, dockerimage.PullOptions{})
+// lbHostPort resolves the host-published port for the given container port
+// spec, reading docker's runtime binding when the publish was dynamic.
+func lbHostPort(
+	inspected dockercontainer.InspectResponse,
+	portSpec nat.Port,
+) (int, error) {
+	// Prefer the runtime binding: it carries the actual port for both
+	// pinned and docker-assigned publishes.
+	if hostBindings := inspected.NetworkSettings.Ports[portSpec]; len(hostBindings) > 0 {
+		parsed, err := strconv.Atoi(hostBindings[0].HostPort)
+		if err != nil {
+			return 0, fmt.Errorf("failed to parse LB host port %q: %w",
+				hostBindings[0].HostPort, err)
+		}
+
+		return parsed, nil
+	}
+
+	// Container created but not started yet: fall back to the static
+	// port binding declaration.
+	bindings := inspected.HostConfig.PortBindings[portSpec]
+	if len(bindings) == 0 || bindings[0].HostPort == "" || bindings[0].HostPort == "0" {
+		return 0, fmt.Errorf("%w: no host port published for %s", ErrLBHostPortNotFound, portSpec)
+	}
+
+	parsed, err := strconv.Atoi(bindings[0].HostPort)
 	if err != nil {
-		return "", fmt.Errorf("failed to pull LB image: %w", err)
+		return 0, fmt.Errorf("failed to parse LB host port %q: %w", bindings[0].HostPort, err)
 	}
 
-	// The pull response must be drained for the pull to complete.
-	_, copyErr := io.Copy(io.Discard, pullBody)
-	closeErr := pullBody.Close()
+	return parsed, nil
+}
 
-	if copyErr != nil {
-		return "", fmt.Errorf("failed to drain LB image pull: %w", copyErr)
+// createLB pulls the haproxy image if needed, then creates and starts the
+// LB container publishing frontendPort (hostPort 0 means docker-assigned).
+func (p *runtimeLBEnsurer) createLB(ctx context.Context, clusterName string,
+	frontendPort int, hostPort int) (LBState, error) {
+	err := p.pullLBImage(ctx)
+	if err != nil {
+		return LBState{}, err
 	}
 
-	if closeErr != nil {
-		return "", fmt.Errorf("failed to close LB image pull: %w", closeErr)
-	}
-
-	portSpec := nat.Port(strconv.Itoa(dockerLBContainerPort) + "/tcp")
+	// CAPD's haproxy binds the frontend port, so the publish must map the
+	// same container port.
+	portSpec := nat.Port(strconv.Itoa(frontendPort) + "/tcp")
 
 	// No Cmd override: the image entrypoint already runs haproxy with
 	// the shipped default config; CAPD rewrites it via UpdateConfiguration.
@@ -295,20 +417,52 @@ func (p *runtimeLBEnsurer) createLB(ctx context.Context, clusterName string,
 
 	created, err := p.runtime.ContainerCreate(ctx, config, hostConfig, networkingConfig, nil, clusterName+"-lb")
 	if err != nil {
-		return "", fmt.Errorf("failed to create LB container: %w", err)
+		return LBState{}, fmt.Errorf("failed to create LB container: %w", err)
 	}
 
 	err = p.runtime.ContainerStart(ctx, created.ID, dockercontainer.StartOptions{})
 	if err != nil {
-		return "", fmt.Errorf("failed to start LB container: %w", err)
+		// Remove the failed container so a later reconcile can retry the
+		// creation cleanly instead of finding a matching, stopped one.
+		removeErr := p.runtime.ContainerRemove(ctx, created.ID,
+			dockercontainer.RemoveOptions{Force: true})
+
+		return LBState{}, fmt.Errorf("failed to start LB container: %w (remove: %w)", err, removeErr)
 	}
 
 	inspected, err := p.runtime.ContainerInspect(ctx, created.ID)
 	if err != nil {
-		return "", fmt.Errorf("failed to inspect LB container: %w", err)
+		return LBState{}, fmt.Errorf("failed to inspect LB container: %w", err)
 	}
 
-	return lbNetworkIP(inspected), nil
+	resolvedHostPort, err := lbHostPort(inspected, portSpec)
+	if err != nil {
+		return LBState{}, err
+	}
+
+	return LBState{NetworkIP: lbNetworkIP(inspected), HostPort: resolvedHostPort}, nil
+}
+
+// pullLBImage pulls the haproxy image; the pull response must be drained
+// for the pull to complete.
+func (p *runtimeLBEnsurer) pullLBImage(ctx context.Context) error {
+	pullBody, err := p.runtime.ImagePull(ctx, dockerLBImage, dockerimage.PullOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to pull LB image: %w", err)
+	}
+
+	_, copyErr := io.Copy(io.Discard, pullBody)
+	closeErr := pullBody.Close()
+
+	if copyErr != nil {
+		return fmt.Errorf("failed to drain LB image pull: %w", copyErr)
+	}
+
+	if closeErr != nil {
+		return fmt.Errorf("failed to close LB image pull: %w", closeErr)
+	}
+
+	return nil
 }
 
 // lbNetworkIP returns the container's IP on the kind network, or an empty
