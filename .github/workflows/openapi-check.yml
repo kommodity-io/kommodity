@@ -5,6 +5,7 @@ on:
     paths:
       - "pkg/metadata/**/*"
       - "pkg/attestation/**/*"
+      - "pkg/inventory/**/*"
       - ".github/workflows/openapi-check.yml"
       - "go.mod"
       - "go.sum"
