@@ -206,12 +206,17 @@ func (r *DockerClusterLBReconciler) ensureLB(
 		frontendPort = dockerLBDefaultFrontendPort
 	}
 
-	// A preset endpoint host means the chart/user pinned the endpoint
-	// (e.g. a fixed host port); publish the same port on the host.
-	// Otherwise docker assigns a free host port, so several local
-	// clusters can run concurrently.
+	// A preset endpoint (host set by the chart/user, without our host
+	// endpoint annotation) pins the LB to the same host port. Otherwise
+	// docker assigns a free host port, so several local clusters can run
+	// concurrently. The annotation check matters: the first reconcile of
+	// a dynamic cluster records the endpoint host itself, and without it
+	// the next pass would misread the cluster as preset and recreate the
+	// LB on a fixed port.
 	hostPort := 0
-	if dockerCluster.Spec.ControlPlaneEndpoint.Host != "" {
+
+	_, recorded := dockerCluster.Annotations[DockerLBHostEndpointAnnotation]
+	if dockerCluster.Spec.ControlPlaneEndpoint.Host != "" && !recorded {
 		hostPort = frontendPort
 	}
 

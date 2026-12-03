@@ -22,8 +22,8 @@ const (
 // maintenance API, upstream CAPD publishes addresses and the providerID,
 // the control plane Machine reaches phase Running, and the workload cluster
 // API answers behind the load balancer.
-//
-// Not wired into CI (per PLA-8374): run locally on demand.
+// Runs in CI via the release workflow's test matrix (suite "docker"); can
+// also be run locally with make run-docker-integration-test.
 func TestDockerClusterFullFlow(t *testing.T) {
 	t.Parallel()
 

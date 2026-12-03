@@ -149,6 +149,28 @@ func TestDockerClusterLBReconcilerKeepsPresetEndpoint(t *testing.T) {
 	assert.Equal(t, "preset.example.com", cluster.Spec.ControlPlaneEndpoint.Host)
 }
 
+func TestDockerClusterLBReconcilerKeepsDynamicModeAfterRecording(t *testing.T) {
+	t.Parallel()
+
+	// After the first dynamic reconcile recorded the endpoint (host from
+	// us + our annotation), the cluster must stay in dynamic mode instead
+	// of misreading the recorded host as a preset endpoint and pinning
+	// the LB to a fixed host port.
+	cluster := dceDockerCluster(testDceLBIP, dockerLBDefaultFrontendPort)
+	cluster.Annotations = map[string]string{
+		DockerLBHostEndpointAnnotation: "127.0.0.1:" + strconv.Itoa(testDceLBHostPort),
+	}
+
+	reconciler, lbs := newDceReconciler(t, nil, cluster)
+
+	result, err := dceReconcile(reconciler)
+	require.NoError(t, err)
+	assert.Equal(t, ctrl.Result{}, result)
+
+	require.Len(t, lbs.ensureCalls, 1)
+	assert.Equal(t, 0, lbs.ensureCalls[0].hostPort)
+}
+
 func TestDockerClusterLBReconcilerSkipsPausedCluster(t *testing.T) {
 	t.Parallel()
 

@@ -207,6 +207,11 @@ func startDockerKommodityContainer(ctx context.Context) (tc.Container, *rest.Con
 			"KOMMODITY_INSECURE_DISABLE_AUTHENTICATION": "true",
 			"KOMMODITY_INFRASTRUCTURE_PROVIDERS":        dockerKommodityProviders,
 			"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
+			// Local Docker clusters reach their nodes directly; the
+			// Talos proxy would only be copied into the machine
+			// containers' environment (CAPD copies the process proxy
+			// env), where its loopback address does not exist.
+			"KOMMODITY_TALOS_PROXY_ENABLED": "false",
 		},
 		HostConfigModifier: func(hostConfig *dockercontainer.HostConfig) {
 			hostConfig.Binds = append(hostConfig.Binds, dockerSocketBind)
