@@ -31,7 +31,7 @@ kommodity:
       # Access modes requested for all VM DataVolumes (boot and additional).
       # Valid values: ReadWriteOnce, ReadOnlyMany, ReadWriteMany (list, default: [ReadWriteOnce]).
       # volumeAccessModes:
-      #   - ReadWriteMany
+      #   - ReadWriteOnce
 
       # Specify a controlPlaneServiceTemplate if needed
       # Defaults: no annotations, spec.type=LoadBalancer
