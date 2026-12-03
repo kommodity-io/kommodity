@@ -13,7 +13,7 @@ import (
 	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
 	"go.uber.org/zap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
+	clientgoclientset "k8s.io/client-go/kubernetes"
 	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -104,7 +104,7 @@ func GetDashboardMetrics(
 func GetClusterList(
 	ctx context.Context,
 	client ctrlclient.Client,
-	kubeClient kubernetes.Interface,
+	kubeClient *clientgoclientset.Clientset,
 ) ([]ClusterInfo, error) {
 	logger := logging.FromContext(ctx)
 
@@ -174,7 +174,7 @@ func fetchAllControlPlanes(
 // fetchAllHelmSecrets fetches all Helm release secrets and returns them as a map keyed by release name.
 func fetchAllHelmSecrets(
 	ctx context.Context,
-	kubeClient kubernetes.Interface,
+	kubeClient *clientgoclientset.Clientset,
 ) (map[string]string, error) {
 	logger := logging.FromContext(ctx)
 

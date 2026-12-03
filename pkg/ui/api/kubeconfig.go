@@ -16,9 +16,10 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/config"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	clientgoclientset "k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
@@ -104,12 +105,12 @@ func GetClusterKubeconfigContent(
 	cfg *config.KommodityConfig,
 	clusterName string,
 ) (string, error) {
-	kubeClient, err := clientgoclientset.NewForConfig(cfg.ClientConfig.LoopbackClientConfig)
+	kubeClient, err := kubernetes.NewForConfig(cfg.ClientConfig.LoopbackClientConfig)
 	if err != nil {
 		return "", fmt.Errorf("failed to create kube client: %w", err)
 	}
 
-	kubeConfigBytes, err := getKubeConfig(ctx, clusterName, kubeClient)
+	kubeConfigBytes, err := GetKubeConfig(ctx, clusterName, kubeClient)
 	if err != nil {
 		return "", fmt.Errorf("failed to get kubeconfig: %w", err)
 	}
@@ -146,7 +147,14 @@ func GetClusterKubeconfigContent(
 	return oidcKubeconfig.renderToString(clusterConfigFS, "clusterconfig.tmpl")
 }
 
-func getKubeConfig(ctx context.Context, clusterName string, kubeClient *clientgoclientset.Clientset) ([]byte, error) {
+// GetKubeConfig returns the raw kubeconfig bytes from the cluster's
+// "<cluster>-kubeconfig" secret in the Kommodity namespace. The kubeconfig
+// carries admin credentials — callers must not expose it to clients.
+func GetKubeConfig(
+	ctx context.Context,
+	clusterName string,
+	kubeClient kubernetes.Interface,
+) ([]byte, error) {
 	secretName := clusterName + "-kubeconfig"
 
 	secretAPI := kubeClient.CoreV1().Secrets(config.KommodityNamespace)
@@ -170,9 +178,9 @@ func getOIDCConfigFromCluster(
 	ctx context.Context,
 	clusterName string,
 	namespace string,
-	kubeClient *clientgoclientset.Clientset,
+	kubeClient kubernetes.Interface,
 ) (*config.OIDCConfig, error) {
-	provider, err := getFirstMachineConfig(ctx, clusterName, namespace, kubeClient)
+	provider, err := GetFirstMachineConfig(ctx, clusterName, namespace, kubeClient)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get machine config: %w", err)
 	}
@@ -188,8 +196,8 @@ func getOIDCConfigFromCluster(
 	}
 
 	// Check if OIDC is configured
-	issuerURL, hasIssuer := firstExtraArg(extraArgs, "oidc-issuer-url")
-	clientID, hasClientID := firstExtraArg(extraArgs, "oidc-client-id")
+	issuerURL, hasIssuer := FirstExtraArg(extraArgs, "oidc-issuer-url")
+	clientID, hasClientID := FirstExtraArg(extraArgs, "oidc-client-id")
 
 	if !hasIssuer || !hasClientID {
 		return nil, ErrOIDCNotConfigured
@@ -200,11 +208,11 @@ func getOIDCConfigFromCluster(
 		ClientID:  clientID,
 	}
 
-	if usernameClaim, ok := firstExtraArg(extraArgs, "oidc-username-claim"); ok {
+	if usernameClaim, ok := FirstExtraArg(extraArgs, "oidc-username-claim"); ok {
 		oidcConfig.UsernameClaim = usernameClaim
 	}
 
-	if groupsClaim, ok := firstExtraArg(extraArgs, "oidc-groups-claim"); ok {
+	if groupsClaim, ok := FirstExtraArg(extraArgs, "oidc-groups-claim"); ok {
 		oidcConfig.GroupsClaim = groupsClaim
 	}
 
@@ -222,7 +230,8 @@ func getOIDCConfigFromCluster(
 	return oidcConfig, nil
 }
 
-func firstExtraArg(extraArgs map[string][]string, key string) (string, bool) {
+// FirstExtraArg returns the first value of an apiserver extraArg.
+func FirstExtraArg(extraArgs map[string][]string, key string) (string, bool) {
 	values, ok := extraArgs[key]
 	if !ok || len(values) == 0 || values[0] == "" {
 		return "", false
@@ -231,11 +240,13 @@ func firstExtraArg(extraArgs map[string][]string, key string) (string, bool) {
 	return values[0], true
 }
 
-func getFirstMachineConfig(
+// GetFirstMachineConfig reads the cluster's control plane bootstrap data
+// secret and parses it with the talos configloader.
+func GetFirstMachineConfig(
 	ctx context.Context,
 	clusterName string,
 	namespace string,
-	kubeClient *clientgoclientset.Clientset,
+	kubeClient kubernetes.Interface,
 ) (talosconfig.Provider, error) {
 	machineConfigList, err := kubeClient.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "cluster.x-k8s.io/cluster-name=" + clusterName,
@@ -248,22 +259,7 @@ func getFirstMachineConfig(
 		return nil, fmt.Errorf("%w: %s", ErrNoMachineConfigSecret, clusterName)
 	}
 
-	sort.Slice(machineConfigList.Items, func(i int, j int) bool {
-		return machineConfigList.Items[i].CreationTimestamp.After(machineConfigList.Items[j].CreationTimestamp.Time)
-	})
-
-	var machineConfigData []byte
-
-	for _, secret := range machineConfigList.Items {
-		isControlPlaneBootstrapData := strings.Contains(secret.Name, clusterName+"-controlplane-") &&
-			strings.HasSuffix(secret.Name, "-bootstrap-data")
-		if isControlPlaneBootstrapData {
-			machineConfigData = secret.Data["value"]
-
-			break
-		}
-	}
-
+	machineConfigData := PickControlPlaneBootstrapData(machineConfigList.Items, clusterName)
 	if machineConfigData == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNoControlPlaneBootstrapData, clusterName)
 	}
@@ -274,6 +270,32 @@ func getFirstMachineConfig(
 	}
 
 	return provider, nil
+}
+
+const (
+	// controlPlaneBootstrapInfix marks a machine config secret as control plane bootstrap data.
+	controlPlaneBootstrapInfix = "-controlplane-"
+	// bootstrapDataSuffix is the suffix of bootstrap data secrets.
+	bootstrapDataSuffix = "-bootstrap-data"
+)
+
+// PickControlPlaneBootstrapData returns the machine config bytes of the
+// cluster's control plane bootstrap data secret, picking the newest one when
+// several exist. Returns nil when the given secrets carry none.
+func PickControlPlaneBootstrapData(secrets []corev1.Secret, clusterName string) []byte {
+	sort.Slice(secrets, func(i int, j int) bool {
+		return secrets[i].CreationTimestamp.After(secrets[j].CreationTimestamp.Time)
+	})
+
+	for _, secret := range secrets {
+		isControlPlaneBootstrapData := strings.Contains(secret.Name, clusterName+controlPlaneBootstrapInfix) &&
+			strings.HasSuffix(secret.Name, bootstrapDataSuffix)
+		if isControlPlaneBootstrapData {
+			return secret.Data["value"]
+		}
+	}
+
+	return nil
 }
 
 // oidcClientObjectName is the suffix of the Secret rendered by the
@@ -290,7 +312,7 @@ func getOIDCClientExtraFlags(
 	ctx context.Context,
 	clusterName string,
 	namespace string,
-	kubeClient *clientgoclientset.Clientset,
+	kubeClient kubernetes.Interface,
 ) ([]string, error) {
 	secret, err := kubeClient.CoreV1().Secrets(namespace).Get(
 		ctx, clusterName+oidcClientObjectName, metav1.GetOptions{},

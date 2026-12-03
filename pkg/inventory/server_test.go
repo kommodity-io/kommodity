@@ -62,8 +62,8 @@ func TestHandleClustersAuthenticated(t *testing.T) {
 	)
 
 	kubeClient := k8sfake.NewSimpleClientset(
-		kubeconfigSecret(testKubeconfig(true)),
-		machineConfigSecret(testMachineConfig(testOIDCAudience)),
+		kubeconfigSecret(testClusterName, testKubeconfig(true)),
+		machineConfigSecret(testClusterName, testMachineConfig(testOIDCAudience)),
 	)
 
 	inventoryHandler := &handler{
