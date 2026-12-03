@@ -9,12 +9,13 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/ui/api"
-	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"go.uber.org/zap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
+	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -25,10 +26,6 @@ const (
 	secretValueKey = "value"
 	// oidcClientIDArg is the apiserver extraArgs key holding the OIDC audience.
 	oidcClientIDArg = "oidc-client-id"
-	// controlPlaneBootstrapInfix marks a machine config secret as control plane bootstrap data.
-	controlPlaneBootstrapInfix = "-controlplane-"
-	// bootstrapDataSuffix is the suffix of bootstrap data secrets.
-	bootstrapDataSuffix = "-bootstrap-data"
 )
 
 // ClusterInventoryItem holds the non-secret public API facts of a single cluster.
@@ -45,12 +42,19 @@ type ClusterInventoryResponse struct {
 	Clusters []ClusterInventoryItem `json:"clusters"`
 }
 
+type kubeconfigFacts struct {
+	apiServer     string
+	caCertificate string
+}
+
 // buildClusterInventory assembles the fleet inventory from the CAPI cluster
 // list plus per-cluster facts. The endpoint is deliberately total: a cluster
 // with a missing or unparsable kubeconfig secret, or without OIDC configured,
 // is still listed with empty fields — a discovery consumer prefers every
-// cluster with best-effort facts over a partial list. Extraction failures
-// are logged, never surfaced as errors.
+// cluster with best-effort facts over a partial list. Facts come from four
+// batched reads (clusters, control planes, and one secret list per
+// namespace), independent of fleet size; fact extraction failures are logged,
+// never surfaced as errors. Only the cluster listing itself is fatal.
 func buildClusterInventory(
 	ctx context.Context,
 	ctrlClient ctrlclient.Client,
@@ -58,41 +62,38 @@ func buildClusterInventory(
 ) (*ClusterInventoryResponse, error) {
 	logger := logging.FromContext(ctx)
 
-	clusterInfos, err := api.GetClusterList(ctx, ctrlClient, kubeClient)
+	clusters, err := listClusters(ctx, ctrlClient)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list clusters: %w", err)
+		return nil, err
 	}
 
-	items := make([]ClusterInventoryItem, 0, len(clusterInfos))
+	kubernetesVersions, err := fetchKubernetesVersions(ctx, ctrlClient)
+	if err != nil {
+		logger.Warn("failed to fetch kubernetes versions", zap.Error(err))
+	}
 
-	for _, info := range clusterInfos {
-		item := ClusterInventoryItem{
-			Name:              info.Name,
-			KubernetesVersion: info.KubernetesVersion,
-		}
+	kubeconfigFactsMap, err := fetchKubeconfigFacts(ctx, kubeClient)
+	if err != nil {
+		logger.Warn("failed to fetch kubeconfig facts", zap.Error(err))
+	}
 
-		apiServer, caCertificate, kubeConfigErr := getKubeconfigFacts(ctx, info.Name, kubeClient)
-		if kubeConfigErr != nil {
-			logger.Warn("failed to extract kubeconfig facts",
-				zap.String("cluster", info.Name),
-				zap.Error(kubeConfigErr),
-			)
-		} else {
-			item.APIServer = apiServer
-			item.CACertificate = caCertificate
-		}
+	oidcAudiences, err := fetchOIDCAudiences(ctx, kubeClient)
+	if err != nil {
+		logger.Warn("failed to fetch OIDC audiences", zap.Error(err))
+	}
 
-		oidcAudience, oidcErr := getOIDCAudience(ctx, info.Name, kubeClient)
-		if oidcErr != nil {
-			logger.Warn("failed to extract OIDC audience",
-				zap.String("cluster", info.Name),
-				zap.Error(oidcErr),
-			)
-		} else {
-			item.OIDCAudience = oidcAudience
-		}
+	items := make([]ClusterInventoryItem, 0, len(clusters))
 
-		items = append(items, item)
+	for _, cluster := range clusters {
+		facts := kubeconfigFactsMap[cluster.Name]
+
+		items = append(items, ClusterInventoryItem{
+			Name:              cluster.Name,
+			APIServer:         facts.apiServer,
+			CACertificate:     facts.caCertificate,
+			OIDCAudience:      oidcAudiences[cluster.Name],
+			KubernetesVersion: kubernetesVersions[cluster.Name],
+		})
 	}
 
 	sort.Slice(items, func(i int, j int) bool {
@@ -102,57 +103,173 @@ func buildClusterInventory(
 	return &ClusterInventoryResponse{Clusters: items}, nil
 }
 
-// getKubeconfigFacts extracts the apiserver URL and PEM-encoded CA certificate
-// from the cluster's admin kubeconfig secret — and nothing else: the kubeconfig
-// credentials are never exposed.
-func getKubeconfigFacts(
+func listClusters(ctx context.Context, ctrlClient ctrlclient.Client) ([]clusterv1.Cluster, error) {
+	var clusterList clusterv1.ClusterList
+
+	err := ctrlClient.List(ctx, &clusterList)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list clusters: %w", err)
+	}
+
+	return clusterList.Items, nil
+}
+
+func fetchKubernetesVersions(
 	ctx context.Context,
-	clusterName string,
+	ctrlClient ctrlclient.Client,
+) (map[string]string, error) {
+	var controlPlaneList taloscontrolplanev1.TalosControlPlaneList
+
+	err := ctrlClient.List(ctx, &controlPlaneList)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list control planes: %w", err)
+	}
+
+	versions := make(map[string]string, len(controlPlaneList.Items))
+
+	for _, controlPlane := range controlPlaneList.Items {
+		clusterName, ok := controlPlane.Labels[api.ClusterNameLabel]
+		if !ok || controlPlane.Spec.Version == "" {
+			continue
+		}
+
+		versions[clusterName] = controlPlane.Spec.Version
+	}
+
+	return versions, nil
+}
+
+// fetchKubeconfigFacts reads every kubeconfig secret in the Kommodity
+// namespace in one call and extracts the non-secret facts of each — the
+// apiserver URL and PEM-encoded CA certificate, and nothing else: the
+// kubeconfig credentials are never exposed. Unparsable secrets are skipped.
+func fetchKubeconfigFacts(
+	ctx context.Context,
 	kubeClient kubernetes.Interface,
-) (string, string, error) {
-	secret, err := kubeClient.CoreV1().Secrets(config.KommodityNamespace).Get(
-		ctx, clusterName+kubeconfigSecretSuffix, metav1.GetOptions{},
-	)
+) (map[string]kubeconfigFacts, error) {
+	logger := logging.FromContext(ctx)
+
+	secretList, err := kubeClient.CoreV1().Secrets(config.KommodityNamespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return "", "", fmt.Errorf("failed to get kubeconfig secret: %w", err)
+		return nil, fmt.Errorf("failed to list kubeconfig secrets: %w", err)
 	}
 
-	kubeConfigBytes, hasValue := secret.Data[secretValueKey]
-	if !hasValue || kubeConfigBytes == nil {
-		return "", "", fmt.Errorf("%w: %s", ErrKubeConfigSecretIsEmpty, clusterName+kubeconfigSecretSuffix)
+	facts := make(map[string]kubeconfigFacts)
+
+	for i := range secretList.Items {
+		secret := &secretList.Items[i]
+
+		clusterName, isKubeconfigSecret := strings.CutSuffix(secret.Name, kubeconfigSecretSuffix)
+		if !isKubeconfigSecret {
+			continue
+		}
+
+		item, parseErr := parseKubeconfigFacts(secret.Data[secretValueKey])
+		if parseErr != nil {
+			logger.Warn("failed to extract kubeconfig facts",
+				zap.String("cluster", clusterName),
+				zap.Error(parseErr),
+			)
+
+			continue
+		}
+
+		facts[clusterName] = item
 	}
 
-	kubeConfig, err := clientcmd.Load(kubeConfigBytes)
+	return facts, nil
+}
+
+func parseKubeconfigFacts(kubeconfigBytes []byte) (kubeconfigFacts, error) {
+	if len(kubeconfigBytes) == 0 {
+		return kubeconfigFacts{}, fmt.Errorf("%w", api.ErrKubeConfigSecretIsEmpty)
+	}
+
+	kubeConfig, err := clientcmd.Load(kubeconfigBytes)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to load kubeconfig: %w", err)
+		return kubeconfigFacts{}, fmt.Errorf("failed to load kubeconfig: %w", err)
 	}
 
 	currentContext, hasContext := kubeConfig.Contexts[kubeConfig.CurrentContext]
 	if !hasContext || currentContext == nil {
-		return "", "", fmt.Errorf("%w: %s", ErrNoCurrentContext, clusterName)
+		return kubeconfigFacts{}, fmt.Errorf("%w", ErrNoCurrentContext)
 	}
 
 	cluster, hasCluster := kubeConfig.Clusters[currentContext.Cluster]
 	if !hasCluster || cluster == nil {
-		return "", "", fmt.Errorf("%w: %s", ErrNoClusterInKubeConfig, clusterName)
+		return kubeconfigFacts{}, fmt.Errorf("%w", ErrNoClusterInKubeConfig)
 	}
 
 	// clientcmd.Load already base64-decodes certificate-authority-data, so
 	// the raw bytes are the PEM-encoded certificate.
-	return cluster.Server, string(cluster.CertificateAuthorityData), nil
+	return kubeconfigFacts{
+		apiServer:     cluster.Server,
+		caCertificate: string(cluster.CertificateAuthorityData),
+	}, nil
 }
 
-// getOIDCAudience returns the OIDC audience (the oidc-client-id apiserver
-// extraArg) from the cluster's machine config. A cluster without OIDC
-// configured yields an empty audience, not an error.
-func getOIDCAudience(
+// fetchOIDCAudiences reads every machine config secret in one call and
+// extracts each cluster's OIDC audience (the oidc-client-id apiserver
+// extraArg). Clusters without OIDC configured yield an empty audience;
+// clusters with no machine config are simply absent from the map.
+func fetchOIDCAudiences(
 	ctx context.Context,
-	clusterName string,
 	kubeClient kubernetes.Interface,
-) (string, error) {
-	provider, err := getFirstMachineConfig(ctx, clusterName, kubeClient)
+) (map[string]string, error) {
+	logger := logging.FromContext(ctx)
+
+	secretList, err := kubeClient.CoreV1().Secrets(api.DefaultNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: api.ClusterNameLabel,
+	})
 	if err != nil {
-		return "", fmt.Errorf("failed to get machine config: %w", err)
+		return nil, fmt.Errorf("failed to list machine config secrets: %w", err)
+	}
+
+	bootstrapData := make(map[string][]byte)
+
+	for i := range secretList.Items {
+		secret := &secretList.Items[i]
+
+		clusterName, ok := secret.Labels[api.ClusterNameLabel]
+		if !ok {
+			continue
+		}
+
+		if _, exists := bootstrapData[clusterName]; exists {
+			continue
+		}
+
+		machineConfigData := api.PickControlPlaneBootstrapData(secretList.Items, clusterName)
+		if machineConfigData == nil {
+			continue
+		}
+
+		bootstrapData[clusterName] = machineConfigData
+	}
+
+	audiences := make(map[string]string, len(bootstrapData))
+
+	for clusterName, machineConfigData := range bootstrapData {
+		audience, audienceErr := oidcAudienceFromMachineConfig(machineConfigData)
+		if audienceErr != nil {
+			logger.Warn("failed to extract OIDC audience",
+				zap.String("cluster", clusterName),
+				zap.Error(audienceErr),
+			)
+
+			continue
+		}
+
+		audiences[clusterName] = audience
+	}
+
+	return audiences, nil
+}
+
+func oidcAudienceFromMachineConfig(machineConfigData []byte) (string, error) {
+	provider, err := configloader.NewFromBytes(machineConfigData)
+	if err != nil {
+		return "", fmt.Errorf("failed to load machine config: %w", err)
 	}
 
 	if provider.Cluster() == nil || provider.Cluster().APIServer() == nil {
@@ -164,64 +281,9 @@ func getOIDCAudience(
 		return "", nil
 	}
 
-	if clientID, hasClientID := firstExtraArg(extraArgs, oidcClientIDArg); hasClientID {
+	if clientID, hasClientID := api.FirstExtraArg(extraArgs, oidcClientIDArg); hasClientID {
 		return clientID, nil
 	}
 
 	return "", nil
-}
-
-func firstExtraArg(extraArgs map[string][]string, key string) (string, bool) {
-	values, ok := extraArgs[key]
-	if !ok || len(values) == 0 || values[0] == "" {
-		return "", false
-	}
-
-	return values[0], true
-}
-
-// getFirstMachineConfig reads the cluster's control plane bootstrap data
-// secret and parses it with the talos configloader.
-func getFirstMachineConfig(
-	ctx context.Context,
-	clusterName string,
-	kubeClient kubernetes.Interface,
-) (talosconfig.Provider, error) {
-	machineConfigList, err := kubeClient.CoreV1().Secrets(api.DefaultNamespace).List(ctx, metav1.ListOptions{
-		LabelSelector: api.ClusterNameLabel + "=" + clusterName,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list machine config secrets: %w", err)
-	}
-
-	if len(machineConfigList.Items) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrNoMachineConfigSecret, clusterName)
-	}
-
-	sort.Slice(machineConfigList.Items, func(i int, j int) bool {
-		return machineConfigList.Items[i].CreationTimestamp.After(machineConfigList.Items[j].CreationTimestamp.Time)
-	})
-
-	var machineConfigData []byte
-
-	for _, secret := range machineConfigList.Items {
-		isControlPlaneBootstrapData := strings.Contains(secret.Name, clusterName+controlPlaneBootstrapInfix) &&
-			strings.HasSuffix(secret.Name, bootstrapDataSuffix)
-		if isControlPlaneBootstrapData {
-			machineConfigData = secret.Data[secretValueKey]
-
-			break
-		}
-	}
-
-	if machineConfigData == nil {
-		return nil, fmt.Errorf("%w: %s", ErrNoControlPlaneBootstrapData, clusterName)
-	}
-
-	provider, err := configloader.NewFromBytes(machineConfigData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load machine config: %w", err)
-	}
-
-	return provider, nil
 }

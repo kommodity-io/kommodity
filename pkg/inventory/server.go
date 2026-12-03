@@ -10,12 +10,12 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/combinedserver"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/logging"
+	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
 	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -32,15 +32,10 @@ func NewHTTPMuxFactory(
 	logger.Info("Initializing Kommodity Cluster Inventory API")
 
 	return func(mux *http.ServeMux) error {
-		auth, err := newRequestAuthenticator(ctx, cfg)
-		if err != nil {
-			return fmt.Errorf("failed to create inventory authenticator: %w", err)
-		}
-
 		inventoryHandler := &handler{
 			cfg:    cfg,
 			logger: logger,
-			auth:   auth,
+			auth:   newRequestAuthenticator(ctx, cfg),
 		}
 
 		mux.HandleFunc("GET /inventory/clusters", inventoryHandler.handleClusters)
@@ -55,10 +50,9 @@ type handler struct {
 	auth   authenticator.Request
 	// clientsFactory overrides the lazy client construction in tests.
 	clientsFactory func() (ctrlclient.Client, kubernetes.Interface, error)
-	clientsOnce    sync.Once
+	clientsMu      sync.Mutex
 	ctrlClient     ctrlclient.Client
 	kubeClient     kubernetes.Interface
-	clientsErr     error
 }
 
 // handleClusters godoc
@@ -126,18 +120,26 @@ func (h *handler) handleClusters(writer http.ResponseWriter, request *http.Reque
 // getClients returns the controller-runtime and Kubernetes clients, creating
 // them lazily on the first request: the loopback client config is only
 // populated by the Kubernetes API server factory, which registers after this
-// factory in the combined server.
+// factory in the combined server. Only successful construction is cached —
+// a failed attempt is retried on the next request.
 func (h *handler) getClients() (ctrlclient.Client, kubernetes.Interface, error) {
-	h.clientsOnce.Do(h.initClients)
+	h.clientsMu.Lock()
+	defer h.clientsMu.Unlock()
 
-	return h.ctrlClient, h.kubeClient, h.clientsErr
-}
+	if h.ctrlClient != nil && h.kubeClient != nil {
+		return h.ctrlClient, h.kubeClient, nil
+	}
 
-func (h *handler) initClients() {
 	if h.clientsFactory != nil {
-		h.ctrlClient, h.kubeClient, h.clientsErr = h.clientsFactory()
+		ctrlClient, kubeClient, err := h.clientsFactory()
+		if err != nil {
+			return nil, nil, err
+		}
 
-		return
+		h.ctrlClient = ctrlClient
+		h.kubeClient = kubeClient
+
+		return h.ctrlClient, h.kubeClient, nil
 	}
 
 	scheme := runtime.NewScheme()
@@ -154,9 +156,7 @@ func (h *handler) initClients() {
 	for _, add := range addFuncs {
 		err := add.fn(scheme)
 		if err != nil {
-			h.clientsErr = fmt.Errorf("failed to add %s: %w", add.name, err)
-
-			return
+			return nil, nil, fmt.Errorf("failed to add %s: %w", add.name, err)
 		}
 	}
 
@@ -165,18 +165,16 @@ func (h *handler) initClients() {
 		ctrlclient.Options{Scheme: scheme},
 	)
 	if err != nil {
-		h.clientsErr = fmt.Errorf("failed to create controller-runtime client: %w", err)
-
-		return
+		return nil, nil, fmt.Errorf("failed to create controller-runtime client: %w", err)
 	}
 
 	kubeClient, err := kubernetes.NewForConfig(h.cfg.ClientConfig.LoopbackClientConfig)
 	if err != nil {
-		h.clientsErr = fmt.Errorf("failed to create kubernetes client: %w", err)
-
-		return
+		return nil, nil, fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
 	h.ctrlClient = ctrlClient
 	h.kubeClient = kubeClient
+
+	return h.ctrlClient, h.kubeClient, nil
 }

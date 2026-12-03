@@ -99,10 +99,9 @@ func TestNewRequestAuthenticatorModes(t *testing.T) {
 	t.Parallel()
 
 	// Auth disabled: development mode allows everything, like the apiserver.
-	allowAuth, err := newRequestAuthenticator(context.Background(), &config.KommodityConfig{
+	allowAuth := newRequestAuthenticator(context.Background(), &config.KommodityConfig{
 		AuthConfig: &config.AuthConfig{Apply: false},
 	})
-	require.NoError(t, err)
 
 	request := httptest.NewRequestWithContext(
 		t.Context(), http.MethodGet, "/inventory/clusters", nil,
@@ -113,10 +112,9 @@ func TestNewRequestAuthenticatorModes(t *testing.T) {
 	assert.True(t, authenticated)
 
 	// Auth enabled without OIDC: fail closed.
-	denyAuth, err := newRequestAuthenticator(context.Background(), &config.KommodityConfig{
+	denyAuth := newRequestAuthenticator(context.Background(), &config.KommodityConfig{
 		AuthConfig: &config.AuthConfig{Apply: true, OIDCConfig: nil},
 	})
-	require.NoError(t, err)
 
 	denyRequest := httptest.NewRequestWithContext(
 		t.Context(), http.MethodGet, "/inventory/clusters", nil,
@@ -125,10 +123,18 @@ func TestNewRequestAuthenticatorModes(t *testing.T) {
 	_, authenticated, authErr = denyAuth.AuthenticateRequest(denyRequest)
 	require.NoError(t, authErr)
 	assert.False(t, authenticated)
+}
 
-	// Auth enabled with an http issuer: construction fails, the apiserver
-	// OIDC plugin requires https.
-	_, err = newRequestAuthenticator(context.Background(), &config.KommodityConfig{
+// TestLazyOIDCAuthenticatorResolution proves resolution happens per request
+// and its failures are not cached: an invalid issuer fails every request,
+// while a well-formed configuration resolves without error.
+func TestLazyOIDCAuthenticatorResolution(t *testing.T) {
+	t.Parallel()
+
+	// An http issuer never resolves: the apiserver OIDC plugin requires
+	// https. The failure surfaces on the request, not at construction, and
+	// is retried (not cached).
+	invalidAuth := newRequestAuthenticator(context.Background(), &config.KommodityConfig{
 		AuthConfig: &config.AuthConfig{
 			Apply: true,
 			OIDCConfig: &config.OIDCConfig{
@@ -137,8 +143,37 @@ func TestNewRequestAuthenticatorModes(t *testing.T) {
 			},
 		},
 	})
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "URL scheme must be https")
+
+	request := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/inventory/clusters", nil,
+	)
+
+	_, authenticated, authErr := invalidAuth.AuthenticateRequest(request)
+	require.Error(t, authErr)
+	require.ErrorContains(t, authErr, "URL scheme must be https")
+	assert.False(t, authenticated)
+
+	_, authenticated, authErr = invalidAuth.AuthenticateRequest(request)
+	require.Error(t, authErr)
+	assert.False(t, authenticated)
+
+	// A well-formed https configuration resolves lazily without contacting
+	// the issuer (the plugin fetches discovery on first token validation):
+	// the bearer-token authenticator rejects the tokenless request, but
+	// without a resolution error.
+	validAuth := newRequestAuthenticator(context.Background(), &config.KommodityConfig{
+		AuthConfig: &config.AuthConfig{
+			Apply: true,
+			OIDCConfig: &config.OIDCConfig{
+				IssuerURL: "https://issuer.example",
+				ClientID:  testIssuerClientID,
+			},
+		},
+	})
+
+	_, authenticated, authErr = validAuth.AuthenticateRequest(request)
+	require.NoError(t, authErr)
+	assert.False(t, authenticated)
 }
 
 // newTestOIDCRequestAuth wires the real apiserver OIDC authenticator against
