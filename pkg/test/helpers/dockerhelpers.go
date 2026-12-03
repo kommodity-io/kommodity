@@ -178,7 +178,7 @@ func WaitForDockerWorkloadClusterReady(ctx context.Context, cfg *rest.Config,
 		return fmt.Errorf("failed to create Kubernetes client: %w", err)
 	}
 
-	return k8s_wait.PollUntilContextTimeout(ctx, pollInterval, timeout, true,
+	err = k8s_wait.PollUntilContextTimeout(ctx, pollInterval, timeout, true,
 		func(pollCtx context.Context) (bool, error) {
 			secret, err := clientset.CoreV1().Secrets(namespace).Get(
 				pollCtx, clusterName+"-kubeconfig", metav1.GetOptions{})
@@ -207,9 +207,15 @@ func WaitForDockerWorkloadClusterReady(ctx context.Context, cfg *rest.Config,
 
 			resultErr := result.Error()
 			if resultErr != nil {
+				//nolint:nilerr // workload API not ready yet is an expected poll retry
 				return false, nil
 			}
 
 			return true, nil
 		})
+	if err != nil {
+		return fmt.Errorf("failed to wait for workload cluster readiness: %w", err)
+	}
+
+	return nil
 }

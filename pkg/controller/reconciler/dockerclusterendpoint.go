@@ -97,6 +97,28 @@ func (r *DockerClusterLBReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	return ctrl.Result{}, nil
 }
 
+// SetupWithManager registers the docker-cluster LB reconciler.
+func (r *DockerClusterLBReconciler) SetupWithManager(
+	_ context.Context,
+	mgr ctrl.Manager,
+	opt ctrlcontroller.Options,
+) error {
+	if r.Client == nil || r.LBs == nil {
+		return fmt.Errorf("docker-cluster-lb reconciler: %w", ErrLBReconcilerMissingDependency)
+	}
+
+	err := ctrl.NewControllerManagedBy(mgr).
+		Named("dockerclusterlb").
+		For(&infrav1.DockerCluster{}).
+		WithOptions(opt).
+		Complete(r)
+	if err != nil {
+		return fmt.Errorf("failed to setup docker-cluster-lb reconciler: %w", err)
+	}
+
+	return nil
+}
+
 // recordEndpoint patches the DockerCluster control plane endpoint to the
 // LB's network IP and the fixed LB port when either is unset. The CRD
 // requires host and port together, so both are stamped in one patch;
@@ -119,28 +141,6 @@ func (r *DockerClusterLBReconciler) recordEndpoint(
 	err := r.Patch(ctx, updated, client.MergeFrom(dockerCluster))
 	if err != nil {
 		return fmt.Errorf("failed to patch DockerCluster endpoint: %w", err)
-	}
-
-	return nil
-}
-
-// SetupWithManager registers the docker-cluster LB reconciler.
-func (r *DockerClusterLBReconciler) SetupWithManager(
-	_ context.Context,
-	mgr ctrl.Manager,
-	opt ctrlcontroller.Options,
-) error {
-	if r.Client == nil || r.LBs == nil {
-		return fmt.Errorf("docker-cluster-lb reconciler: %w", ErrLBReconcilerMissingDependency)
-	}
-
-	err := ctrl.NewControllerManagedBy(mgr).
-		Named("dockerclusterlb").
-		For(&infrav1.DockerCluster{}).
-		WithOptions(opt).
-		Complete(r)
-	if err != nil {
-		return fmt.Errorf("failed to setup docker-cluster-lb reconciler: %w", err)
 	}
 
 	return nil

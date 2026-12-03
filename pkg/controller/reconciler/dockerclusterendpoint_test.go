@@ -42,7 +42,7 @@ func (f *fakeLBEnsurer) EnsureLBContainer(_ context.Context,
 func dceDockerCluster(host string, port int) *infrav1.DockerCluster {
 	return &infrav1.DockerCluster{
 		Name:      testDceClusterName,
-		Namespace: "default",
+		Namespace: defaultNamespace,
 		Spec: infrav1.DockerClusterSpec{
 			ControlPlaneEndpoint: infrav1.APIEndpoint{
 				Host: host,
@@ -73,7 +73,7 @@ func dceReconcile(
 ) (ctrl.Result, error) {
 	request := ctrl.Request{
 		NamespacedName: types.NamespacedName{ //nolint:modernize // keyed literal satisfies govet composites
-			Namespace: "default",
+			Namespace: defaultNamespace,
 			Name:      testDceClusterName,
 		},
 	}
@@ -87,7 +87,7 @@ func dceFetchCluster(t *testing.T, reconciler *DockerClusterLBReconciler) *infra
 	cluster := &infrav1.DockerCluster{}
 
 	err := reconciler.Get(context.Background(),
-		types.NamespacedName{Namespace: "default", Name: testDceClusterName}, cluster)
+		types.NamespacedName{Namespace: defaultNamespace, Name: testDceClusterName}, cluster)
 	require.NoError(t, err, "fetching DockerCluster")
 
 	return cluster

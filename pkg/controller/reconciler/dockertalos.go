@@ -455,6 +455,7 @@ func (r *DockerTalosReconciler) patchNodeProviderID(
 	})
 	if err != nil {
 		// Workload cluster not reachable yet (pre-init or LB warming).
+		//nolint:nilerr // an unreachable workload cluster is an expected requeue, not an error
 		return ctrl.Result{RequeueAfter: dockerTalosRequeueAfter}, nil
 	}
 
