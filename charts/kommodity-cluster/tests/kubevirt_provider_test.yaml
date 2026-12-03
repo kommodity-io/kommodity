@@ -317,6 +317,25 @@ tests:
           value:
             - ReadWriteMany
         documentIndex: 1
+  - it: should override accessModes per additionalVolume
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - size: 50
+          accessModes:
+            - ReadWriteMany
+        - size: 100
+    asserts:
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[1].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[2].spec.pvc.accessModes
+          value:
+            - ReadWriteOnce
+        documentIndex: 1
   - it: should fail on invalid volumeAccessModes value
     template: templates/provider/kubevirt/machinetemplate.yaml
     set:

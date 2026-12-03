@@ -171,6 +171,7 @@ spec:
                     url: {{ default $.Values.talos.imageName (dig "talos" "imageName" "" $np) }}
             {{- range $idx, $vol := $np.additionalVolumes }}
             {{- $volStorageClass := default $defaultStorageClass (dig "storageClassName" "" $vol) }}
+            {{- $volAccessModes := dig "accessModes" $accessModes $vol }}
             - metadata:
                 name: additional-volume-{{ $idx }}
                 namespace: {{ dig "infraClusterNamespace" "" $config }}
@@ -180,7 +181,7 @@ spec:
                     requests:
                       storage: {{ $vol.size }}Gi
                   accessModes:
-                    {{- toYaml $accessModes | nindent 20 }}
+                    {{- toYaml $volAccessModes | nindent 20 }}
                   {{- if $volStorageClass }}
                   storageClassName: {{ $volStorageClass }}
                   {{- end }}
