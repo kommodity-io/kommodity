@@ -3,6 +3,18 @@
 {{- /* `provider.kubevirt:` with no value is valid YAML for null, which dig cannot walk. */}}
 {{- $config := dig "kubevirt" (dict) .Values.kommodity.provider | default (dict) }}
 {{- $defaultStorageClass := dig "storageClassName" "" $config -}}
+{{- $accessModes := dig "volumeAccessModes" (list "ReadWriteOnce") $config -}}
+{{- if not (kindIs "slice" $accessModes) }}
+{{- fail "kommodity.provider.kubevirt.volumeAccessModes: must be a list of access modes" }}
+{{- else if empty $accessModes }}
+{{- fail "kommodity.provider.kubevirt.volumeAccessModes: must not be empty" }}
+{{- else }}
+{{- range $mode := $accessModes }}
+{{- if not (has $mode (list "ReadWriteOnce" "ReadOnlyMany" "ReadWriteMany")) }}
+{{- fail (printf "kommodity.provider.kubevirt.volumeAccessModes: invalid access mode %q; valid values: ReadWriteOnce, ReadOnlyMany, ReadWriteMany" $mode) }}
+{{- end }}
+{{- end }}
+{{- end -}}
 {{- $cpSku := dig "sku" "" .Values.kommodity.controlplane -}}
 {{- $cpResources := dig "resources" "" .Values.kommodity.controlplane -}}
 {{- if and $cpSku $cpResources -}}
@@ -45,7 +57,7 @@ spec:
                     requests:
                       storage: {{ .Values.kommodity.controlplane.os.disk.size }}Gi
                   accessModes:
-                    - ReadWriteOnce
+                    {{- toYaml $accessModes | nindent 20 }}
                   {{- if hasKey $config "storageClassName" }}
                   storageClassName: {{ $config.storageClassName }}
                   {{- end }}
@@ -155,7 +167,7 @@ spec:
                     requests:
                       storage: {{ $np.os.disk.size }}Gi
                   accessModes:
-                    - ReadWriteOnce
+                    {{- toYaml $accessModes | nindent 20 }}
                   {{- if hasKey $config "storageClassName" }}
                   storageClassName: {{ $config.storageClassName }}
                   {{- end }}
@@ -165,6 +177,7 @@ spec:
                     url: {{ default $.Values.talos.imageName (dig "talos" "imageName" "" $np) }}
             {{- range $idx, $vol := $np.additionalVolumes }}
             {{- $volStorageClass := default $defaultStorageClass (dig "storageClassName" "" $vol) }}
+            {{- $volAccessModes := dig "accessModes" $accessModes $vol }}
             - metadata:
                 name: additional-volume-{{ $idx }}
                 namespace: {{ dig "infraClusterNamespace" "" $config }}
@@ -174,7 +187,7 @@ spec:
                     requests:
                       storage: {{ $vol.size }}Gi
                   accessModes:
-                    - ReadWriteOnce
+                    {{- toYaml $volAccessModes | nindent 20 }}
                   {{- if $volStorageClass }}
                   storageClassName: {{ $volStorageClass }}
                   {{- end }}
