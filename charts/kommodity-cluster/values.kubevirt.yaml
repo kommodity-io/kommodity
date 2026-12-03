@@ -28,6 +28,11 @@ kommodity:
       # Specify a storageClassName if needed
       # storageClassName: my-storage-class
 
+      # Access modes requested for all VM DataVolumes (boot and additional).
+      # Valid values: ReadWriteOnce, ReadOnlyMany, ReadWriteMany (list, default: [ReadWriteOnce]).
+      # volumeAccessModes:
+      #   - ReadWriteOnce
+
       # Specify a controlPlaneServiceTemplate if needed
       # Defaults: no annotations, spec.type=LoadBalancer
       # controlPlaneServiceTemplate:
@@ -120,6 +125,7 @@ kommodity:
           size: 20
       additionalVolumes:
         - size: 10 # size in GB
+      #     accessModes: [ReadWriteMany] # optional, defaults to provider.kubevirt.volumeAccessModes
       #     storageClassName: fast-ssd # optional, defaults to provider.kubevirt.storageClassName if set
 
       # Optional: specify GPU resources
