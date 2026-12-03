@@ -281,6 +281,50 @@ tests:
       - isNull:
           path: spec.template.spec.virtualMachineTemplate.spec.template.spec.domain.devices.interfaces[0].masquerade
         documentIndex: 0
+  - it: should default volumeAccessModes to ReadWriteOnce on all DataVolumes
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteOnce
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteOnce
+        documentIndex: 1
+  - it: should set volumeAccessModes from provider.kubevirt.volumeAccessModes on all DataVolumes
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes:
+        - ReadWriteMany
+      kommodity.nodepools.default.additionalVolumes:
+        - size: 50
+    asserts:
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[1].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 1
+  - it: should fail on invalid volumeAccessModes value
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes:
+        - ReadWriteTwice
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.provider.kubevirt.volumeAccessModes: invalid access mode "ReadWriteTwice"; valid values: ReadWriteOnce, ReadOnlyMany, ReadWriteMany'
   - it: should not render dnsPolicy or dnsConfig when network.cluster.dns is unset
     template: templates/provider/kubevirt/machinetemplate.yaml
     set:
