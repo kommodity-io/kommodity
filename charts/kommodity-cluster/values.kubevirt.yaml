@@ -125,7 +125,7 @@ kommodity:
           size: 20
       additionalVolumes:
         - size: 10 # size in GB
-      #   - accessModes: [ReadWriteMany] # optional, defaults to provider.kubevirt.volumeAccessModes
+      #     accessModes: [ReadWriteMany] # optional, defaults to provider.kubevirt.volumeAccessModes
       #     storageClassName: fast-ssd # optional, defaults to provider.kubevirt.storageClassName if set
 
       # Optional: specify GPU resources
