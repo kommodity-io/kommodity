@@ -4,7 +4,6 @@ package serviceaccount
 import (
 	"context"
 	"fmt"
-	"path"
 
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/storage"
@@ -59,9 +58,11 @@ func NewServiceAccountREST(storageConfig storagebackend.Config, scheme runtime.S
 		NewFunc:       func() runtime.Object { return &corev1.ServiceAccount{} },
 		NewListFunc:   func() runtime.Object { return &corev1.ServiceAccountList{} },
 		PredicateFunc: storage.NamespacedPredicateFunc(),
-		KeyRootFunc:   func(_ context.Context) string { return "/" + serviceAccountResource },
-		KeyFunc: func(_ context.Context, name string) (string, error) {
-			return path.Join("/"+serviceAccountResource, name), nil
+		KeyRootFunc: func(ctx context.Context) string {
+			return genericregistry.NamespaceKeyRootFunc(ctx, "/"+serviceAccountResource)
+		},
+		KeyFunc: func(ctx context.Context, name string) (string, error) {
+			return genericregistry.NamespaceKeyFunc(ctx, "/"+serviceAccountResource, name)
 		},
 		ObjectNameFunc: ObjectNameFunc,
 		CreateStrategy: serviceAccountStrategy,

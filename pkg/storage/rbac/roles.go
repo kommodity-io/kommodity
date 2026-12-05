@@ -3,7 +3,6 @@ package rbac
 import (
 	"context"
 	"fmt"
-	"path"
 
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/storage"
@@ -55,9 +54,11 @@ func NewRoleREST(storageConfig storagebackend.Config, scheme runtime.Scheme) (re
 		NewFunc:       func() runtime.Object { return &rbacv1.Role{} },
 		NewListFunc:   func() runtime.Object { return &rbacv1.RoleList{} },
 		PredicateFunc: storage.NamespacedPredicateFunc(),
-		KeyRootFunc:   func(_ context.Context) string { return "/" + roleResource },
-		KeyFunc: func(_ context.Context, name string) (string, error) {
-			return path.Join("/"+roleResource, name), nil
+		KeyRootFunc: func(ctx context.Context) string {
+			return genericregistry.NamespaceKeyRootFunc(ctx, "/"+roleResource)
+		},
+		KeyFunc: func(ctx context.Context, name string) (string, error) {
+			return genericregistry.NamespaceKeyFunc(ctx, "/"+roleResource, name)
 		},
 		ObjectNameFunc: ObjectNameFuncRole,
 		CreateStrategy: roleStrategy,

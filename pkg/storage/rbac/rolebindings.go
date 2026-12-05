@@ -4,7 +4,6 @@ package rbac
 import (
 	"context"
 	"fmt"
-	"path"
 
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/storage"
@@ -51,9 +50,11 @@ func NewRoleBindingREST(storageConfig storagebackend.Config, scheme runtime.Sche
 		NewFunc:       func() runtime.Object { return &rbacv1.RoleBinding{} },
 		NewListFunc:   func() runtime.Object { return &rbacv1.RoleBindingList{} },
 		PredicateFunc: storage.NamespacedPredicateFunc(),
-		KeyRootFunc:   func(_ context.Context) string { return "/" + roleBindingResource },
-		KeyFunc: func(_ context.Context, name string) (string, error) {
-			return path.Join("/"+roleBindingResource, name), nil
+		KeyRootFunc: func(ctx context.Context) string {
+			return genericregistry.NamespaceKeyRootFunc(ctx, "/"+roleBindingResource)
+		},
+		KeyFunc: func(ctx context.Context, name string) (string, error) {
+			return genericregistry.NamespaceKeyFunc(ctx, "/"+roleBindingResource, name)
 		},
 		ObjectNameFunc: ObjectNameFuncRoleBinding,
 		CreateStrategy: roleBindingStrategy,
