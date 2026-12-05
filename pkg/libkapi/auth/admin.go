@@ -32,8 +32,6 @@ type AdminAuthorizerConfig struct {
 // (anonymous), system:masters, the configured AdminGroups, and
 // system:serviceaccounts; denies everything else.
 //
-// Mirrors pkg/server/auth.go's adminAuthorizer (lines 107-152).
-//
 // Clears any RBACListerSource a preceding WithRBACAuthorizer installed:
 // options are applied in order with the last authorizer-setting call
 // winning (see WithAuthorizer's doc), and a stale RBACListerSource left in

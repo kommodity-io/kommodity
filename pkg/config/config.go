@@ -21,7 +21,6 @@ import (
 const (
 	envBaseURL                            = "KOMMODITY_BASE_URL"
 	envServerPort                         = "KOMMODITY_PORT"
-	envAPIServerPort                      = "KOMMODITY_API_SERVER_PORT"
 	envAdminGroup                         = "KOMMODITY_ADMIN_GROUP"
 	envDisableAuth                        = "KOMMODITY_INSECURE_DISABLE_AUTHENTICATION"
 	envOIDCIssuerURL                      = "KOMMODITY_OIDC_ISSUER_URL"
@@ -35,7 +34,6 @@ const (
 	envInfrastructureProviders            = "KOMMODITY_INFRASTRUCTURE_PROVIDERS"
 	envAuditPolicyFilePath                = "KOMMODITY_AUDIT_POLICY_FILE_PATH"
 	envAuditEnabled                       = "KOMMODITY_AUDIT_ENABLED"
-	envLegacyAPIServer                    = "KOMMODITY_LEGACY_API_SERVER"
 	envGarbageCollectorEnabled            = "KOMMODITY_GARBAGE_COLLECTOR_ENABLED"
 	envGarbageCollectorWorkers            = "KOMMODITY_GARBAGE_COLLECTOR_WORKERS"
 	envGarbageCollectorSyncPeriod         = "KOMMODITY_GARBAGE_COLLECTOR_SYNC_PERIOD"
@@ -53,7 +51,6 @@ const (
 
 	defaultInstanceName                       = "kommodity"
 	defaultServerPort                         = 5000
-	defaultAPIServerPort                      = 8443
 	defaultDisableAuth                        = false
 	defaultOIDCUsernameClaim                  = "email"
 	defaultOIDCGroupsClaim                    = "groups"
@@ -72,7 +69,6 @@ const (
 	defaultGarbageCollectorInitialSyncTimeout = 60 * time.Second
 	defaultAzureDefaultCredentialSecret       = ""
 	defaultAuditEnabled                       = false
-	defaultLegacyAPIServer                    = false
 	// defaultAzureARMDeletionGracePeriod bounds how long the embedded ARM
 	// reconciler waits for Azure to actually delete a managed resource before it
 	// releases its finalizer. This prevents a single un-deletable resource from
@@ -87,23 +83,20 @@ const (
 
 // KommodityConfig holds the configuration settings for the Kommodity API server.
 type KommodityConfig struct {
-	InstanceName           string
-	BaseURL                string
-	ServerPort             int
-	APIServerPort          int
-	WebhookPort            int
-	DBURI                  *url.URL
-	KineURI                string
-	AttestationConfig      *AttestationConfig
-	AuthConfig             *AuthConfig
-	ClientConfig           *ClientConfig
-	TalosProxyConfig       *TalosProxyConfig
-	GarbageCollectorConfig *GarbageCollectorConfig
-	AuditPolicyFilePath    string
-	AuditEnabled           bool
-	DevelopmentMode        bool
-	// LegacyAPIServer runs the deprecated pkg/server API server core instead of pkg/libkapicore.
-	LegacyAPIServer         bool
+	InstanceName            string
+	BaseURL                 string
+	ServerPort              int
+	WebhookPort             int
+	DBURI                   *url.URL
+	KineURI                 string
+	AttestationConfig       *AttestationConfig
+	AuthConfig              *AuthConfig
+	ClientConfig            *ClientConfig
+	TalosProxyConfig        *TalosProxyConfig
+	GarbageCollectorConfig  *GarbageCollectorConfig
+	AuditPolicyFilePath     string
+	AuditEnabled            bool
+	DevelopmentMode         bool
 	InfrastructureProviders []Provider
 	AzureConfig             *AzureConfig
 }
@@ -202,7 +195,6 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		InstanceName:        instanceName,
 		BaseURL:             baseURL,
 		ServerPort:          serverPort,
-		APIServerPort:       getAPIServerPort(ctx),
 		WebhookPort:         ctrlwebhook.DefaultPort,
 		DBURI:               dbURI,
 		KineURI:             kineURI,
@@ -218,7 +210,6 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		TalosProxyConfig:        talosProxyConfig,
 		GarbageCollectorConfig:  garbageCollectorConfig,
 		DevelopmentMode:         developmentMode,
-		LegacyAPIServer:         getLegacyAPIServer(ctx),
 		InfrastructureProviders: infrastructureProviders,
 		AzureConfig:             azureConfig,
 	}, nil
@@ -340,27 +331,6 @@ func getServerPort(ctx context.Context) int {
 	}
 
 	return serverPortInt
-}
-
-func getAPIServerPort(ctx context.Context) int {
-	logger := logging.FromContext(ctx)
-
-	apiServerPort := os.Getenv(envAPIServerPort)
-	if apiServerPort == "" {
-		return defaultAPIServerPort
-	}
-
-	apiServerPortInt, err := strconv.Atoi(apiServerPort)
-	if err != nil {
-		logger.Info("failed to convert API server port to integer",
-			zap.String("envVar", envAPIServerPort),
-			zap.String("value", apiServerPort),
-			zap.Int("default", defaultAPIServerPort))
-
-		return defaultAPIServerPort
-	}
-
-	return apiServerPortInt
 }
 
 func getApplyAuth(ctx context.Context) bool {
@@ -842,32 +812,4 @@ func getGarbageCollectorInitialSyncTimeout(ctx context.Context) time.Duration {
 	}
 
 	return duration
-}
-
-// getLegacyAPIServer reports whether to run the deprecated pkg/server API server
-// core instead of the default libkapi core. It is removed in the next release:
-// see docs/prds/0001-migrate-core-to-libkapi.md.
-func getLegacyAPIServer(ctx context.Context) bool {
-	logger := logging.FromContext(ctx)
-
-	enabled := os.Getenv(envLegacyAPIServer)
-	if enabled == "" {
-		logger.Info(configurationNotSpecified,
-			zap.String("envVar", envLegacyAPIServer),
-			zap.Bool("default", defaultLegacyAPIServer))
-
-		return defaultLegacyAPIServer
-	}
-
-	enabledBool, err := strconv.ParseBool(enabled)
-	if err != nil {
-		logger.Info("failed to convert legacy API server to boolean",
-			zap.String("envVar", envLegacyAPIServer),
-			zap.String("value", enabled),
-			zap.Bool("default", defaultLegacyAPIServer))
-
-		return defaultLegacyAPIServer
-	}
-
-	return enabledBool
 }

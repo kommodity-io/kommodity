@@ -264,6 +264,24 @@ and audit enabled; add `make run-parity-integration-test-libkapi` to CI; and
 then flip the default, leaving `pkg/server` selectable for one release
 before Phase 4 removes it.
 
+### Phase 4 — decommission
+
+Two stacked PRs, to be merged in separate releases:
+
+1. **Make `libkapi` the default.** `KOMMODITY_LEGACY_API_SERVER=true` opts
+   back into `pkg/server` for one release, with a deprecation warning. It
+   replaces `KOMMODITY_EXPERIMENTAL_LIBKAPI_CORE`.
+2. **Remove the legacy core**, once (1) has shipped in a release and the
+   staging checks from Phase 3 have passed. It deletes `pkg/server`,
+   `pkg/combinedserver`, `pkg/storage`, `pkg/openapi`, `pkg/kine`'s storage
+   config for `pkg/server`, `KOMMODITY_API_SERVER_PORT`,
+   `KOMMODITY_LEGACY_API_SERVER`, and the `SigningKeyReconciler`. The UI,
+   attestation, metadata and KMS factories become `libkapi.ServerFactory`s.
+   The Service/Endpoints parity tests and the Phase 2 prototype go too: the
+   prototype is superseded by `pkg/libkapicore` and the CAPI `Cluster`
+   parity test. `pkg/kine`'s key migration stays, for upgrades from releases
+   before #551.
+
 ## Test plan for this PR
 
 - No code changes; nothing to build, lint, or test. This is a proposal

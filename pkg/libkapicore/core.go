@@ -1,6 +1,5 @@
-// Package libkapicore runs Kommodity's API server on pkg/libkapi. It is the
-// default core; config.KommodityConfig.LegacyAPIServer selects the deprecated
-// pkg/server core instead - see docs/prds/0001-migrate-core-to-libkapi.md.
+// Package libkapicore runs Kommodity's API server on pkg/libkapi - see
+// docs/prds/0001-migrate-core-to-libkapi.md.
 package libkapicore
 
 import (
@@ -15,20 +14,24 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	apiregistrationv1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
 
+	attestationserver "github.com/kommodity-io/kommodity/pkg/attestation"
 	"github.com/kommodity-io/kommodity/pkg/auditlog"
 	"github.com/kommodity-io/kommodity/pkg/config"
+	"github.com/kommodity-io/kommodity/pkg/kms"
 	"github.com/kommodity-io/kommodity/pkg/libkapi"
 	"github.com/kommodity-io/kommodity/pkg/logging"
+	metadataserver "github.com/kommodity-io/kommodity/pkg/metadata"
 	"github.com/kommodity-io/kommodity/pkg/provider"
+	uiserver "github.com/kommodity-io/kommodity/pkg/ui"
 )
 
 const (
-	// signingKeySecretName is pkg/server's ServiceAccount signing key Secret
-	// (in config.KommodityNamespace). Reusing it keeps tokens issued by
-	// either core valid across a switch between them.
+	// signingKeySecretName is the ServiceAccount signing key Secret (in
+	// config.KommodityNamespace) Kommodity has always used, so tokens issued
+	// before the move to libkapi stay valid.
 	signingKeySecretName = "service-account-signing-key"
 	// tokenSecretsNamespace is where ServiceAccount token Secrets are
-	// rotated when the signing key changes, as pkg/server does.
+	// rotated when the signing key changes.
 	tokenSecretsNamespace = "kube-system"
 )
 
@@ -65,7 +68,10 @@ func New(ctx context.Context, cfg *config.KommodityConfig) (*libkapi.Server, err
 		libkapi.WithSystemNamespace(config.KommodityNamespace),
 		libkapi.WithAdmissionPlugins(libkapi.AdmissionPluginNamespaceLifecycle),
 		libkapi.WithServiceAccount(serviceAccountConfig()),
-		libkapi.WithServerFactory(newServerFactory(ctx, cfg)),
+		libkapi.WithServerFactory(uiserver.NewServerFactory(ctx, cfg)),
+		libkapi.WithServerFactory(attestationserver.NewServerFactory(cfg)),
+		libkapi.WithServerFactory(metadataserver.NewServerFactory(cfg)),
+		libkapi.WithServerFactory(kms.NewServerFactory(cfg)),
 		libkapi.WithPostStartHook(newBootstrapHook(logger, cfg, providerCache)),
 		libkapi.WithController(&controllers{logger: logger, cfg: cfg, scheme: controllerScheme}),
 	}
@@ -87,9 +93,9 @@ func New(ctx context.Context, cfg *config.KommodityConfig) (*libkapi.Server, err
 	return server, nil
 }
 
-// serviceAccountConfig always enables ServiceAccount tokens, like pkg/server
-// does even with authentication disabled, and persists the signing key in
-// pkg/server's own Secret.
+// serviceAccountConfig always enables ServiceAccount tokens, even with
+// authentication disabled, and persists the signing key in Kommodity's
+// existing Secret.
 func serviceAccountConfig() libkapi.ServiceAccountConfig {
 	return libkapi.ServiceAccountConfig{
 		KeyPersistence: &libkapi.KeyPersistenceConfig{
@@ -100,7 +106,7 @@ func serviceAccountConfig() libkapi.ServiceAccountConfig {
 	}
 }
 
-// authorizationOptions mirrors pkg/server's applyAuth: with authentication
+// authorizationOptions: with authentication
 // disabled every request is allowed; otherwise only the admin group,
 // system:masters, ServiceAccounts, and health checks are, and OIDC tokens are
 // accepted if an issuer is configured.

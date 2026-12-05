@@ -3,22 +3,15 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"slices"
 	"syscall"
 
-	attestationserver "github.com/kommodity-io/kommodity/pkg/attestation"
-	"github.com/kommodity-io/kommodity/pkg/combinedserver"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/kine"
-	"github.com/kommodity-io/kommodity/pkg/kms"
 	"github.com/kommodity-io/kommodity/pkg/libkapicore"
 	"github.com/kommodity-io/kommodity/pkg/logging"
-	metadataserver "github.com/kommodity-io/kommodity/pkg/metadata"
-	k8sserver "github.com/kommodity-io/kommodity/pkg/server"
-	uiserver "github.com/kommodity-io/kommodity/pkg/ui"
 	"go.uber.org/zap"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 
@@ -86,7 +79,7 @@ func main() {
 			return
 		}
 
-		server, err := newAPIServer(rootCtx, cfg)
+		server, err := libkapicore.New(rootCtx, cfg)
 		if err != nil {
 			logger.Error("Failed to create API server", zap.Error(err))
 
@@ -122,43 +115,4 @@ func main() {
 			logger.Error("Failed to shutdown", zap.Error(err))
 		}
 	}
-}
-
-// apiServer is what main needs from either API server core.
-type apiServer interface {
-	ListenAndServe(ctx context.Context) error
-	Shutdown(ctx context.Context) error
-}
-
-// newAPIServer builds the API server on pkg/libkapi, or on the deprecated
-// pkg/server if KOMMODITY_LEGACY_API_SERVER is set.
-func newAPIServer(ctx context.Context, cfg *config.KommodityConfig) (apiServer, error) {
-	if !cfg.LegacyAPIServer {
-		server, err := libkapicore.New(ctx, cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create libkapi API server: %w", err)
-		}
-
-		return server, nil
-	}
-
-	logging.FromContext(ctx).Warn("Running the deprecated legacy API server core; " +
-		"KOMMODITY_LEGACY_API_SERVER is removed in the next release")
-
-	server, err := combinedserver.New(combinedserver.ServerConfig{
-		Port:          cfg.ServerPort,
-		APIServerPort: cfg.APIServerPort,
-		HTTPFactories: []combinedserver.HTTPMuxFactory{
-			uiserver.NewHTTPMuxFactory(ctx, cfg),
-			attestationserver.NewHTTPMuxFactory(cfg),
-			metadataserver.NewHTTPMuxFactory(cfg),
-			k8sserver.NewHTTPMuxFactory(ctx, cfg),
-		},
-		GRPCFactory: kms.NewGRPCServerFactory(cfg),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create combined server: %w", err)
-	}
-
-	return server, nil
 }

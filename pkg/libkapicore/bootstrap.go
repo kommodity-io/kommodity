@@ -13,17 +13,11 @@ import (
 	"k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
 
-	"github.com/kommodity-io/kommodity/pkg/combinedserver"
 	"github.com/kommodity-io/kommodity/pkg/config"
-	"github.com/kommodity-io/kommodity/pkg/kms"
 	"github.com/kommodity-io/kommodity/pkg/libkapi"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/provider"
 	"github.com/kommodity-io/kommodity/pkg/webhookcert"
-
-	attestationserver "github.com/kommodity-io/kommodity/pkg/attestation"
-	metadataserver "github.com/kommodity-io/kommodity/pkg/metadata"
-	uiserver "github.com/kommodity-io/kommodity/pkg/ui"
 )
 
 // discoveryRetryInterval is how long the bootstrap hook waits before
@@ -31,38 +25,9 @@ import (
 // still being established.
 const discoveryRetryInterval = time.Second
 
-// newServerFactory mounts the UI, attestation, and metadata endpoints on the
-// server's HTTP mux, and the KMS service on its gRPC server - what
-// pkg/combinedserver does for pkg/server.
-func newServerFactory(ctx context.Context, cfg *config.KommodityConfig) libkapi.ServerFactory {
-	return func(serverCtx *libkapi.Ctx) error {
-		httpFactories := []combinedserver.HTTPMuxFactory{
-			uiserver.NewHTTPMuxFactory(ctx, cfg),
-			attestationserver.NewHTTPMuxFactory(cfg),
-			metadataserver.NewHTTPMuxFactory(cfg),
-		}
-
-		for _, factory := range httpFactories {
-			err := factory(serverCtx.HTTPMux())
-			if err != nil {
-				return fmt.Errorf("failed to mount HTTP handlers: %w", err)
-			}
-		}
-
-		err := kms.NewGRPCServerFactory(cfg)(serverCtx.GRPCServer())
-		if err != nil {
-			return fmt.Errorf("failed to register the KMS service: %w", err)
-		}
-
-		return nil
-	}
-}
-
 // newBootstrapHook applies the provider CRDs and webhook configurations, and
-// waits until every provider resource is served - what pkg/server's
-// apply-crds hook and the start of its start-controller-managers hook do.
-// libkapi only reports ready, and only starts the controller manager, once
-// this returns.
+// waits until every provider resource is served. libkapi only reports ready,
+// and only starts the controller manager, once this returns.
 func newBootstrapHook(
 	logger *zap.Logger,
 	cfg *config.KommodityConfig,

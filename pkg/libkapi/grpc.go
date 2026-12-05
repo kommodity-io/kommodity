@@ -8,14 +8,11 @@ import (
 )
 
 // grpcContentTypePrefix identifies gRPC requests so muxHandler can route
-// them to the gRPC server instead of the HTTP mux. Matches
-// pkg/combinedserver's own routing rule.
+// them to the gRPC server instead of the HTTP mux.
 const grpcContentTypePrefix = "application/grpc"
 
 // GRPCServerFactory registers services on the server's embedded gRPC
-// server. It is libkapi's own equivalent of
-// combinedserver.GRPCServerFactory, kept dependency-free so libkapi never
-// imports pkg/combinedserver.
+// server.
 //
 // Deprecated: use ServerFactory via WithServerFactory instead, which also
 // exposes the HTTP mux and the server's loopback client config through Ctx.
