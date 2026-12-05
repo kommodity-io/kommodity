@@ -101,7 +101,9 @@ func SetupAPIServerConfig(addr string,
 // fields that make direct-mount serving and shared storage/auth/admission work
 // (ExternalAddress in particular: see SetupAPIServerConfig's doc comment).
 // AdmissionControl is shared so admission webhooks also run for custom
-// resources and APIServices, not just the standard groups. The caller sets
+// resources and APIServices, not just the standard groups. The audit
+// settings are shared because only the outermost delegate (the aggregator)
+// runs the audit filter for every request. The caller sets
 // whatever else is specific to its delegate (RESTOptionsGetter,
 // SkipOpenAPIInstallation, FeatureGate, ...).
 func newDelegateConfig(
@@ -120,6 +122,8 @@ func newDelegateConfig(
 	delegate.AggregatedDiscoveryGroupManager = parent.AggregatedDiscoveryGroupManager
 	delegate.MergedResourceConfig = parent.MergedResourceConfig
 	delegate.AdmissionControl = parent.AdmissionControl
+	delegate.AuditBackend = parent.AuditBackend
+	delegate.AuditPolicyRuleEvaluator = parent.AuditPolicyRuleEvaluator
 	delegate.BuildHandlerChainFunc = genericapiserver.BuildHandlerChainWithStorageVersionPrecondition
 	delegate.SharedInformerFactory = parent.SharedInformerFactory
 
