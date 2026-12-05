@@ -16,7 +16,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	genericapiserver "k8s.io/apiserver/pkg/server"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,10 +34,11 @@ const (
 
 // AggregatedControllerManagerDeps bundles the dependencies for NewAggregatedControllerManager.
 type AggregatedControllerManagerDeps struct {
-	KommodityConfig     *config.KommodityConfig
-	GenericServerConfig *genericapiserver.RecommendedConfig
-	Scheme              *runtime.Scheme
-	SigningKeyDeps      reconciler.SigningKeyDeps
+	KommodityConfig *config.KommodityConfig
+	// RestConfig is the privileged identity the manager talks to the API server with.
+	RestConfig     *rest.Config
+	Scheme         *runtime.Scheme
+	SigningKeyDeps reconciler.SigningKeyDeps
 	// WebhookCertPEM and WebhookKeyPEM are the persisted serving certificate/key for the
 	// webhook server. They must match the caBundle injected into the CRDs (apply-crds hook),
 	// so the conversion webhook stays trusted across restarts.
@@ -51,7 +52,7 @@ type AggregatedControllerManagerDeps struct {
 func NewAggregatedControllerManager(ctx context.Context,
 	deps AggregatedControllerManagerDeps) (ctrl.Manager, error) {
 	kommodityConfig := deps.KommodityConfig
-	genericServerConfig := deps.GenericServerConfig
+	restConfig := deps.RestConfig
 	scheme := deps.Scheme
 	signingKeyDeps := deps.SigningKeyDeps
 
@@ -64,7 +65,7 @@ func NewAggregatedControllerManager(ctx context.Context,
 	webhookServer.Register("/convert", crwebconv.NewWebhookHandler(scheme))
 
 	manager, err := ctrl.NewManager(
-		genericServerConfig.LoopbackClientConfig,
+		restConfig,
 		ctrl.Options{
 			Scheme: scheme,
 			Logger: logger,
@@ -125,7 +126,7 @@ func NewAggregatedControllerManager(ctx context.Context,
 
 	err = setupGarbageCollector(ctx, gcDeps{
 		manager:    manager,
-		restConfig: genericServerConfig.LoopbackClientConfig,
+		restConfig: restConfig,
 		gcConfig:   kommodityConfig.GarbageCollectorConfig,
 	})
 	if err != nil {

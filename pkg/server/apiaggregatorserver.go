@@ -3,18 +3,17 @@ package server
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
+	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/kommodity-io/kommodity/pkg/kine"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/provider"
+	"github.com/kommodity-io/kommodity/pkg/webhookcert"
 	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsinformers "k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions/apiextensions/v1"
@@ -40,46 +39,8 @@ import (
 )
 
 const (
-	defaultWaitTime = 500 * time.Millisecond
-	retryInterval   = 30 * time.Second
+	retryInterval = 30 * time.Second
 )
-
-type validatingResources struct {
-	providerGroupResources map[string][]string
-	providerGroups         []string
-}
-
-func (v *validatingResources) hasSameAPIGroups(apiGroupNames []string) bool {
-	return ContainsAll(apiGroupNames, v.providerGroups)
-}
-
-func (v *validatingResources) hasSameAPIGroupResources(apiGroupResources []*metav1.APIResourceList) bool {
-	apiGroupResourcesMap := make(map[string][]string)
-
-	for _, group := range apiGroupResources {
-		groupVersion, err := schema.ParseGroupVersion(group.GroupVersion)
-		if err != nil {
-			return false
-		}
-
-		resourceKinds := make([]string, len(group.APIResources))
-		for i, resource := range group.APIResources {
-			resourceKinds[i] = resource.Kind
-		}
-
-		apiGroupResourcesMap[groupVersion.Group] = append(apiGroupResourcesMap[groupVersion.Group], resourceKinds...)
-	}
-
-	for group, resources := range v.providerGroupResources {
-		apiGroupResources := apiGroupResourcesMap[group]
-
-		if !ContainsAll(apiGroupResources, resources) {
-			return false
-		}
-	}
-
-	return true
-}
 
 //nolint:funlen,cyclop
 func newAPIAggregatorServer(cfg *config.KommodityConfig,
@@ -216,26 +177,14 @@ func applyProviderResources(
 	// same stable certificate (see NewAggregatedControllerManager), so the caBundle stays valid
 	// across restarts — unlike the apiserver's ephemeral, per-start self-signed cert, which would
 	// diverge from the persisted CRD caBundle on every restart.
-	crt, _, err := getOrCreateWebhookServingCert(ctx, kubeClient.CoreV1())
+	crt, _, err := webhookcert.GetOrCreateServingCert(ctx, kubeClient.CoreV1())
 	if err != nil {
 		return fmt.Errorf("failed to get or create webhook serving cert: %w", err)
 	}
 
-	err = providerCache.ApplyCRDProviders(ctx, webhookURL, crt, dynamicClient)
+	err = providerCache.ApplyResources(ctx, webhookURL, crt, dynamicClient)
 	if err != nil {
-		return fmt.Errorf("failed to apply all provider CRDs: %w", err)
-	}
-
-	// Force the conversion-webhook caBundle on existing CRDs to match the current serving cert;
-	// the create-or-replace path above does not refresh it on already-existing CRDs.
-	err = providerCache.ReconcileConversionCABundles(ctx, dynamicClient, webhookURL, crt)
-	if err != nil {
-		return fmt.Errorf("failed to reconcile conversion caBundles: %w", err)
-	}
-
-	err = providerCache.ApplyWebhookProviders(ctx, webhookURL, crt, dynamicClient)
-	if err != nil {
-		return fmt.Errorf("failed to apply all provider webhooks: %w", err)
+		return fmt.Errorf("failed to apply provider resources: %w", err)
 	}
 
 	// Kommodity's own ClusterInfo CRD rides the same hook: no conversion
@@ -269,9 +218,9 @@ func applyCRDsHook(cfg *config.KommodityConfig,
 		}
 
 		// Ensure the namespace exists before persisting the webhook serving cert Secret.
-		err = ensureKommodityNamespace(ctx, kubeClient.CoreV1())
+		err = webhookcert.EnsureKommodityNamespace(ctx, kubeClient.CoreV1())
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to ensure the kommodity namespace: %w", err)
 		}
 
 		errCh := make(chan error)
@@ -331,7 +280,11 @@ func startControllerManagersHook(cfg *config.KommodityConfig,
 			return fmt.Errorf("failed to create discovery client: %w", err)
 		}
 
-		err = waitForProviderCRDsAreEstablished(ctx, discoveryClient, providerCache)
+		// The ClusterInfo CRD is applied by the same apply-crds hook, whose
+		// post-start hooks run concurrently with this one — the controller
+		// manager's ClusterInfo informer fails its initial sync unless the wait
+		// also covers k8s.kommodity.io.
+		err = providerCache.WaitForResourcesDiscoverable(ctx, discoveryClient, install.ClusterInfoGroupKinds())
 		if err != nil {
 			return fmt.Errorf("failed to waiting for provider CRDs are established: %w", err)
 		}
@@ -351,18 +304,18 @@ func startControllerManagersHook(cfg *config.KommodityConfig,
 
 		// Serve the webhook server with the same persisted certificate that apply-crds injects
 		// as the CRD caBundle, so the conversion webhook stays trusted across restarts.
-		webhookCert, webhookKey, err := getOrCreateWebhookServingCert(ctx, kubeClient.CoreV1())
+		webhookCert, webhookKey, err := webhookcert.GetOrCreateServingCert(ctx, kubeClient.CoreV1())
 		if err != nil {
 			return fmt.Errorf("failed to get or create webhook serving cert: %w", err)
 		}
 
 		ctlMgr, err := controller.NewAggregatedControllerManager(ctx, controller.AggregatedControllerManagerDeps{
-			KommodityConfig:     cfg,
-			GenericServerConfig: genericServerConfig,
-			Scheme:              scheme,
-			SigningKeyDeps:      signingKeyDeps,
-			WebhookCertPEM:      webhookCert,
-			WebhookKeyPEM:       webhookKey,
+			KommodityConfig: cfg,
+			RestConfig:      genericServerConfig.LoopbackClientConfig,
+			Scheme:          scheme,
+			SigningKeyDeps:  signingKeyDeps,
+			WebhookCertPEM:  webhookCert,
+			WebhookKeyPEM:   webhookKey,
 		})
 		if err != nil {
 			return fmt.Errorf("failed to create controller manager: %w", err)
@@ -450,81 +403,6 @@ func ensureSigningKeyHook(
 		// Namespace creation may race with the bootstrap-required-resources hook.
 		return ensureSigningKey(ctx, kubeClient.CoreV1(), signingKey)
 	}
-}
-
-func waitForProviderCRDsAreEstablished(ctx context.Context,
-	discoveryClient *discovery.DiscoveryClient,
-	providerCache *provider.Cache) error {
-	logger := logging.FromContext(ctx)
-
-	// The ClusterInfo CRD is applied by the same apply-crds hook, whose
-	// post-start hooks run concurrently with this one — the controller
-	// manager's ClusterInfo informer fails its initial sync unless the wait
-	// also covers k8s.kommodity.io.
-	clusterInfoGroupKinds := install.ClusterInfoGroupKinds()
-
-	validator := validatingResources{
-		providerGroupResources: maps.Clone(providerCache.GetProviderGroupResources()),
-		providerGroups:         nil,
-	}
-	maps.Copy(validator.providerGroupResources, clusterInfoGroupKinds)
-	validator.providerGroups = slices.Collect(maps.Keys(validator.providerGroupResources))
-
-	logger.Info("Waiting for CRD discovery", zap.Strings("apiGroups", validator.providerGroups))
-
-	for {
-		apiResources, err := discoveryClient.ServerPreferredResources()
-		if err != nil {
-			return fmt.Errorf("failed to discover server groups: %w", err)
-		}
-
-		apiGroupNames, err := getAPIGroupNamesFromAPIResourceLists(apiResources)
-		if err != nil {
-			return fmt.Errorf("failed to get API group names from API resource lists: %w", err)
-		}
-
-		logger.Info("Discovered API groups", zap.Any("groups", apiGroupNames))
-
-		if validator.hasSameAPIGroups(apiGroupNames) && validator.hasSameAPIGroupResources(apiResources) {
-			logger.Info("All provider CRDs are available",
-				zap.Strings("expectedGroups", validator.providerGroups),
-				zap.Any("discoveredGroups", apiGroupNames))
-
-			break
-		}
-
-		logger.Info("Not all provider CRDs are available yet, waiting...",
-			zap.Int("expectedCount", len(validator.providerGroups)),
-			zap.Strings("expectedGroups", validator.providerGroups),
-			zap.Any("discoveredGroups", apiGroupNames))
-		time.Sleep(defaultWaitTime)
-	}
-
-	return nil
-}
-
-func getAPIGroupNamesFromAPIResourceLists(apiGroupResourcesList []*metav1.APIResourceList) ([]string, error) {
-	apiGroupNames := make([]string, 0)
-
-	for _, group := range apiGroupResourcesList {
-		if group == nil {
-			continue
-		}
-
-		groupVersion, err := schema.ParseGroupVersion(group.GroupVersion)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse group version %q: %w", group.GroupVersion, err)
-		}
-
-		if slices.Contains(apiGroupNames, groupVersion.Group) {
-			// We could have multiple versions for the same group, skip duplicates
-			continue
-		}
-
-		apiGroupNames = append(apiGroupNames, groupVersion.Group)
-	}
-
-	return apiGroupNames, nil
 }
 
 func registerAPIServicesAndVersions(delegationTarget genericapiserver.DelegationTarget,
