@@ -11,7 +11,6 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler/azurearm"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"go.uber.org/zap"
-	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -22,21 +21,12 @@ const (
 	RemoteConnectionGracePeriod = 5 * time.Minute
 )
 
-// SigningKeyDeps contains dependencies for the SigningKeyReconciler.
-type SigningKeyDeps struct {
-	CoreV1Client corev1client.CoreV1Interface
-	// GetOrCreateSigningKey retrieves or generates the signing key. Leave it nil when something
-	// else owns the signing key and its rotation: the SigningKeyReconciler is then not registered.
-	GetOrCreateSigningKey func(ctx context.Context, client corev1client.CoreV1Interface) (any, error)
-}
-
 // SetupReconcilers sets up all reconcilers with the provided manager.
 func SetupReconcilers(ctx context.Context,
 	cfg *config.KommodityConfig,
 	manager *ctrl.Manager,
 	clusterCache clustercache.ClusterCache,
-	controllerOpts controller.Options,
-	signingKeyDeps SigningKeyDeps) error {
+	controllerOpts controller.Options) error {
 	logger := logging.FromContext(ctx)
 
 	logger.Info("Setting up reconcilers",
@@ -63,7 +53,7 @@ func SetupReconcilers(ctx context.Context,
 		}
 	}
 
-	err = setUpExtraReconcilers(ctx, cfg, manager, controllerOpts, signingKeyDeps)
+	err = setUpExtraReconcilers(ctx, cfg, manager, controllerOpts)
 	if err != nil {
 		return fmt.Errorf("failed to setup extra reconcilers: %w", err)
 	}
@@ -80,8 +70,7 @@ func azureProviderEnabled(cfg *config.KommodityConfig) bool {
 func setUpExtraReconcilers(ctx context.Context,
 	cfg *config.KommodityConfig,
 	manager *ctrl.Manager,
-	controllerOpts controller.Options,
-	signingKeyDeps SigningKeyDeps) error {
+	controllerOpts controller.Options) error {
 	err := (&CCMCRSReconciler{
 		Client: (*manager).GetClient(),
 	}).SetupWithManager(ctx, *manager, controllerOpts)
@@ -112,22 +101,6 @@ func setUpExtraReconcilers(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("failed to setup Azure LB probe fixer reconciler: %w", err)
 		}
-	}
-
-	// A nil GetOrCreateSigningKey means something else owns the signing key
-	// and its rotation (e.g. libkapi's own key persistence); running this
-	// reconciler as well would rotate every token twice.
-	if signingKeyDeps.GetOrCreateSigningKey == nil {
-		return nil
-	}
-
-	err = (&SigningKeyReconciler{
-		Client:                (*manager).GetClient(),
-		CoreV1Client:          signingKeyDeps.CoreV1Client,
-		GetOrCreateSigningKey: signingKeyDeps.GetOrCreateSigningKey,
-	}).SetupWithManager(ctx, *manager, controllerOpts)
-	if err != nil {
-		return fmt.Errorf("failed to setup SigningKey reconciler: %w", err)
 	}
 
 	return nil

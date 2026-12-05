@@ -1,3 +1,5 @@
+// Package kine runs the Kine storage backend Kommodity's API server is backed by, and
+// migrates its stored data between storage layouts.
 package kine
 
 import (

@@ -12,7 +12,6 @@ import (
 
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller"
-	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
 	"github.com/kommodity-io/kommodity/pkg/libkapi"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/webhookcert"
@@ -62,11 +61,8 @@ func (c *controllers) run(ctx context.Context, restConfig *restclient.Config) er
 		KommodityConfig: c.cfg,
 		RestConfig:      restConfig,
 		Scheme:          c.scheme,
-		// No GetOrCreateSigningKey: libkapi's WithServiceAccount owns the
-		// signing key and rotates tokens itself.
-		SigningKeyDeps: reconciler.SigningKeyDeps{CoreV1Client: kubeClient.CoreV1()},
-		WebhookCertPEM: certPEM,
-		WebhookKeyPEM:  keyPEM,
+		WebhookCertPEM:  certPEM,
+		WebhookKeyPEM:   keyPEM,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create Kommodity's controller manager: %w", err)

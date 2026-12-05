@@ -91,7 +91,7 @@ type ServiceAccountConfig struct {
 	RootCA []byte
 
 	// TokenGetter validates SA existence. If nil, libkapi builds one from
-	// the server's loopback client (full validation, matching pkg/server).
+	// the server's loopback client (full validation).
 	TokenGetter ServiceAccountTokenGetter
 
 	// SecretsGetter validates Secret existence. If nil, libkapi builds one
@@ -114,8 +114,6 @@ func WithServiceAccount(cfg ServiceAccountConfig) Option {
 // the signing key and the server's loopback config. This is called by
 // buildServer after genericServerConfig is available, because the SA/Secret
 // lookup (when not provided by the caller) needs a kube client.
-//
-// Mirrors pkg/server/auth.go's setupServiceAccountAuth (lines 238-276).
 func BuildSAAuthenticator(
 	saCfg *ServiceAccountConfig,
 	signingKey *rsa.PrivateKey,
@@ -180,7 +178,7 @@ func ResolveSALookup(
 }
 
 // LoopbackSAGetter implements ServiceAccountTokenGetter using a loopback
-// kube client, matching pkg/server/auth.go's serviceAccountTokenGetter.
+// kube client.
 type LoopbackSAGetter struct {
 	Client kubernetes.Interface
 }

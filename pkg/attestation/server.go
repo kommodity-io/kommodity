@@ -1,14 +1,12 @@
 package attestation
 
 import (
-	"net/http"
-
 	restutils "github.com/kommodity-io/kommodity/pkg/attestation/rest"
 	restnonce "github.com/kommodity-io/kommodity/pkg/attestation/rest/nonce"
 	restreport "github.com/kommodity-io/kommodity/pkg/attestation/rest/report"
 	resttrust "github.com/kommodity-io/kommodity/pkg/attestation/rest/trust"
-	"github.com/kommodity-io/kommodity/pkg/combinedserver"
 	"github.com/kommodity-io/kommodity/pkg/config"
+	"github.com/kommodity-io/kommodity/pkg/libkapi"
 	"github.com/kommodity-io/kommodity/pkg/net"
 )
 
@@ -23,9 +21,10 @@ const (
 	AttestationTrustEndpoint = "/report/{ip}/trust"
 )
 
-// NewHTTPMuxFactory creates a new HTTP mux factory for the attestation server.
-func NewHTTPMuxFactory(cfg *config.KommodityConfig) combinedserver.HTTPMuxFactory {
-	return func(mux *http.ServeMux) error {
+// NewServerFactory mounts the attestation endpoints on the server's HTTP mux.
+func NewServerFactory(cfg *config.KommodityConfig) libkapi.ServerFactory {
+	return func(serverCtx *libkapi.Ctx) error {
+		mux := serverCtx.HTTPMux()
 		rateLimiter := net.NewRateLimiter()
 		nonceStore := restutils.NewNonceStore(cfg.AttestationConfig.NonceTTL)
 

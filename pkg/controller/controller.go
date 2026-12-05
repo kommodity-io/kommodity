@@ -36,9 +36,8 @@ const (
 type AggregatedControllerManagerDeps struct {
 	KommodityConfig *config.KommodityConfig
 	// RestConfig is the privileged identity the manager talks to the API server with.
-	RestConfig     *rest.Config
-	Scheme         *runtime.Scheme
-	SigningKeyDeps reconciler.SigningKeyDeps
+	RestConfig *rest.Config
+	Scheme     *runtime.Scheme
 	// WebhookCertPEM and WebhookKeyPEM are the persisted serving certificate/key for the
 	// webhook server. They must match the caBundle injected into the CRDs (apply-crds hook),
 	// so the conversion webhook stays trusted across restarts.
@@ -54,7 +53,6 @@ func NewAggregatedControllerManager(ctx context.Context,
 	kommodityConfig := deps.KommodityConfig
 	restConfig := deps.RestConfig
 	scheme := deps.Scheme
-	signingKeyDeps := deps.SigningKeyDeps
 
 	logger := zapr.NewLogger(logging.FromContext(ctx))
 	ctrl.SetLogger(logger)
@@ -114,7 +112,7 @@ func NewAggregatedControllerManager(ctx context.Context,
 
 	logger.Info("Setting up reconcilers")
 
-	err = reconciler.SetupReconcilers(ctx, kommodityConfig, &manager, clusterCache, controllerOpts, signingKeyDeps)
+	err = reconciler.SetupReconcilers(ctx, kommodityConfig, &manager, clusterCache, controllerOpts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup reconcilers: %w", err)
 	}

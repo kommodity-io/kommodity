@@ -116,9 +116,6 @@ lint-fix: ## Run the linter and fix issues.
 
 generate: fetch-providers ## Run code generation.
 	go generate ./...
-	# openapi-gen has a bug where it strips the spec import from
-	# intstr/zz_generated.openapi.go for method-driven types like IntOrString.
-	git checkout -- pkg/openapi/intstr/zz_generated.openapi.go
 
 .PHONY: teardown
 teardown: compose-down ## Tear down the local development environment.
@@ -143,10 +140,6 @@ delete-kind-management-cluster:
 .PHONY: run-parity-integration-test
 run-parity-integration-test: ## Runs API parity/contract tests against the Kommodity container (requires Docker)
 	cd pkg/test && go test -run 'TestParity' -v -timeout 10m
-
-.PHONY: run-parity-integration-test-legacy
-run-parity-integration-test-legacy: ## Runs API parity/contract tests against the deprecated legacy API server core (requires Docker)
-	cd pkg/test && KOMMODITY_LEGACY_API_SERVER=true go test -run 'TestParity|TestNamespacedObjectsAreIsolated|TestAPIIntegration' -v -timeout 10m
 
 .PHONY: run-scaleway-integration-test
 run-scaleway-integration-test: ## Runs Scaleway integration tests (requires Docker)

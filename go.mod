@@ -2,10 +2,7 @@ module github.com/kommodity-io/kommodity
 
 go 1.27.3
 
-tool (
-	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
-	k8s.io/kube-openapi/cmd/openapi-gen
-)
+tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 
 replace github.com/google/cel-go => github.com/google/cel-go v0.22.0
 
@@ -61,7 +58,6 @@ require (
 	k8s.io/kube-aggregator v0.32.3
 	k8s.io/kube-openapi v0.0.0-20250701173324-9bd5c66d9911
 	k8s.io/kubernetes v1.32.6
-	k8s.io/utils v0.0.0-20251002143259-bc988d571ff4
 	kubevirt.io/api v1.5.0
 	kubevirt.io/containerized-data-importer-api v1.63.1-0.20251115214221-0b4e9b5c9c59
 	sigs.k8s.io/cluster-api v1.10.10
@@ -69,7 +65,6 @@ require (
 	sigs.k8s.io/cluster-api-provider-kubevirt v0.1.10
 	sigs.k8s.io/cluster-api/test v1.10.10
 	sigs.k8s.io/controller-runtime v0.20.4
-	sigs.k8s.io/structured-merge-diff/v4 v4.7.0
 	sigs.k8s.io/yaml v1.6.0
 )
 
@@ -491,11 +486,11 @@ require (
 	k8s.io/cloud-provider v0.32.6 // indirect
 	k8s.io/cluster-bootstrap v0.32.3 // indirect
 	k8s.io/component-helpers v0.32.7 // indirect
-	k8s.io/gengo/v2 v2.0.0-20240911193312-2b36238f13e9 // indirect
 	k8s.io/kms v0.32.7 // indirect
 	k8s.io/kube-controller-manager v0.32.6 // indirect
 	k8s.io/kubectl v0.32.7 // indirect
 	k8s.io/kubelet v0.32.6 // indirect
+	k8s.io/utils v0.0.0-20251002143259-bc988d571ff4 // indirect
 	kubevirt.io/controller-lifecycle-operator-sdk/api v0.2.4 // indirect
 	mvdan.cc/gofumpt v0.12.0 // indirect
 	mvdan.cc/unparam v0.0.0-20260823230713-2fa3d841b0c8 // indirect
@@ -508,4 +503,5 @@ require (
 	sigs.k8s.io/kustomize/api v0.20.1 // indirect
 	sigs.k8s.io/kustomize/kyaml v0.20.1 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
+	sigs.k8s.io/structured-merge-diff/v4 v4.7.0 // indirect
 )
