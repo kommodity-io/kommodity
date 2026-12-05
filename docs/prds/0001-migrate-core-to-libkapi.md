@@ -202,11 +202,11 @@ real `libkapi` server, using only existing extension points:
 | Wait for provider CRDs before starting controllers | Discovery wait inside the hook; `libkapi` starts the Manager only after every caller hook returns | ✅ A typed CAPI `v1beta1` `Cluster` informer syncs |
 | Separate controller scheme with all providers | `WithScheme(providerScheme)` onto `legacyscheme` | ✅ No registration conflicts |
 | Aggregated controller manager + webhook handlers | `WithController` + `mgr.GetWebhookServer().Register` | ⚠️ Phase 3 must register Kommodity's webhook handlers: webhooks are now enforced with `failurePolicy: Fail`, so without them every provider write is rejected (the prototype asserts this) |
-| `/readyz` waits for `apply-crds` (an apiserver post-start hook) | Caller `WithPostStartHook`s were not part of `/readyz` | ❌ Gap: `/readyz` reported ready while provider bootstrap was still running — fixed in the following PR |
+| `/readyz` waits for `apply-crds` (an apiserver post-start hook) | `/readyz`'s `libkapi-post-start-hooks` check waits for every caller `WithPostStartHook` | ✅ Fixed: `/readyz` used to report ready while provider bootstrap was still running; the prototype now waits only on `/readyz`, as Kommodity's probes do, and fails without the fix |
 
 **Conclusion:** no new `libkapi` extension point is needed for provider
-bootstrap. The only gap is readiness, which is a `libkapi` fix rather than
-a new API. **Open question 3 is answered:** provider conversion and
+bootstrap. The only gap was readiness, which was a `libkapi` fix rather
+than a new API. **Open question 3 is answered:** provider conversion and
 admission webhooks can move onto `WithWebhookServer`.
 
 For scale: the whole prototype, including server startup, runs in about
