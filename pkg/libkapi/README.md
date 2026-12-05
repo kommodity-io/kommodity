@@ -32,9 +32,10 @@ improve before Kommodity could adopt it:
 - Relies on extending `k8s.io/kubernetes`'s `legacyscheme.Scheme` global
   singleton to reuse upstream registry storage providers, which constrains
   how a caller can customize the scheme for the groups it wires.
-- No support yet for the extra API groups (`rbac`'s bootstrap-roles behavior
-  aside) or CRD/webhook conventions Kommodity's providers currently depend on
-  (e.g. `admissionregistration.k8s.io`).
+- Admission webhooks must be addressed by `clientConfig.url`: no Services are
+  served, so a `clientConfig.service` reference can never resolve.
+  `ValidatingAdmissionPolicy` isn't supported — see
+  [Admission webhooks](#admission-webhooks).
 
 ## Installation
 
@@ -443,6 +444,25 @@ registered on a `Validating`/`MutatingWebhookConfiguration`. libkapi does
 not rotate this certificate or support supplying your own CA — both are
 natural follow-ups, not implemented in this version.
 
+### Admission webhooks
+
+Every server runs the `MutatingAdmissionWebhook` and
+`ValidatingAdmissionWebhook` admission plugins, so a
+`MutatingWebhookConfiguration` or `ValidatingWebhookConfiguration` created
+through the API is actually invoked — for the standard resources, for
+custom resources, and for `APIService`s alike. As in kube-apiserver, a new or
+changed webhook configuration takes effect once the plugins' informers
+observe it, not synchronously with the write that created it.
+
+Address webhooks by `clientConfig.url` (e.g. the `127.0.0.1` address of a
+[`WithWebhookServer`](#webhooks) handler, with its certificate as
+`caBundle`): libkapi serves no Services, so a `clientConfig.service`
+reference fails every call with `ErrServiceResolutionUnsupported`.
+
+`ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` are not
+served, because their admission plugin isn't run — storing policies that are
+never enforced would be worse than rejecting them.
+
 ### Post-start and pre-shutdown hooks
 
 `WithPostStartHook` and `WithPreShutdownHook` are a lighter-weight
@@ -484,6 +504,7 @@ storage — at each group's GA version:
 - `batch/v1` — `Job`, `CronJob`
 - `rbac.authorization.k8s.io/v1` — `Role`, `RoleBinding`, `ClusterRole`, `ClusterRoleBinding`
 - `authorization.k8s.io/v1` — `SubjectAccessReview`, `SelfSubjectAccessReview`, `LocalSubjectAccessReview`, `SelfSubjectRulesReview`, all answered by the server's own configured authorizer (so `kubectl auth can-i` works). `SelfSubjectRulesReview` reports `incomplete: true` when that authorizer can't enumerate its own rules (e.g. `WithAdminAuthorizer`, `WithRBACAuthorizer`)
+- `admissionregistration.k8s.io/v1` — `MutatingWebhookConfiguration`, `ValidatingWebhookConfiguration`, enforced by the server's own admission chain (see [Admission webhooks](#admission-webhooks)); not `ValidatingAdmissionPolicy`/`ValidatingAdmissionPolicyBinding`
 - `networking.k8s.io/v1` — `NetworkPolicy`, `Ingress`, `IngressClass`
 - `storage.k8s.io/v1` — `StorageClass`, `VolumeAttachment`, `CSINode`, `CSIDriver`, `CSIStorageCapacity`
 - `coordination.k8s.io/v1` — `Lease` (used by `WithLeaderElection`; see [Controllers](#controllers))
@@ -493,9 +514,9 @@ and API aggregation via `kube-aggregator`.
 
 Only each group's GA version is wired; a few beta/alpha-only resources
 (for example `networking.k8s.io/v1beta1`'s `IPAddress`, `storage.k8s.io`'s
-`VolumeAttributesClass`) are not exposed. Groups beyond the eight listed
-above (`admissionregistration.k8s.io`, `discovery.k8s.io`, and so on) are not
-wired at all — a caller needing more would need to extend `libkapi` itself.
+`VolumeAttributesClass`) are not exposed. Groups beyond the nine listed
+above (`discovery.k8s.io`, `policy`, and so on) are not wired at all — a
+caller needing more would need to extend `libkapi` itself.
 
 ## Reference
 

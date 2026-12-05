@@ -127,7 +127,8 @@ var newMu sync.Mutex
 // New builds a full generic apiserver + apiextensions (CRD) server +
 // aggregation layer, wired to the standard Kubernetes API groups (core v1,
 // apps/v1, batch/v1, rbac.authorization.k8s.io/v1, authorization.k8s.io/v1,
-// networking.k8s.io, storage.k8s.io, coordination.k8s.io) and backed by the
+// admissionregistration.k8s.io/v1, networking.k8s.io, storage.k8s.io,
+// coordination.k8s.io) with admission webhooks enforced, and backed by the
 // storage configured via WithStorage, plus
 // any caller-supplied HTTP handlers mounted alongside it. The server is not
 // started until ListenAndServe is called.
@@ -255,6 +256,16 @@ func buildServer(cfg config, addr string, handle *storage.Handle,
 	err = resolveAndSetAuth(authCfg, genericServerConfig, controllersLogger, cfg.resolvedSystemNamespace())
 	if err != nil {
 		return nil, err
+	}
+
+	apiserver.DisableUnservedResources(genericServerConfig.MergedResourceConfig, groups)
+
+	// Admission needs the final authorizer and loopback identity, and must
+	// be set before buildDelegationChain copies it into the CRD server and
+	// aggregator configs.
+	err = apiserver.ApplyAdmission(genericServerConfig, apiserver.DefaultAdmissionPlugins())
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure admission: %w", err)
 	}
 
 	// buildManager uses the exact same scheme and loopback identity as the

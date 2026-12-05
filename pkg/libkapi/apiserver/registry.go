@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -20,6 +21,7 @@ import (
 	apiserverstorage "k8s.io/apiserver/pkg/server/storage"
 
 	"k8s.io/apiserver/pkg/authorization/authorizer"
+	admissionregistrationrest "k8s.io/kubernetes/pkg/registry/admissionregistration/rest"
 	appsrest "k8s.io/kubernetes/pkg/registry/apps/rest"
 	authorizationrest "k8s.io/kubernetes/pkg/registry/authorization/rest"
 	batchrest "k8s.io/kubernetes/pkg/registry/batch/rest"
@@ -32,8 +34,13 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/libkapi/storage"
 )
 
-// defaultEventTTL matches upstream kube-apiserver's default --event-ttl.
-const defaultEventTTL = 1 * time.Hour
+const (
+	// defaultEventTTL matches upstream kube-apiserver's default --event-ttl.
+	defaultEventTTL = 1 * time.Hour
+
+	resourceValidatingAdmissionPolicies       = "validatingadmissionpolicies"
+	resourceValidatingAdmissionPolicyBindings = "validatingadmissionpolicybindings"
+)
 
 // restStorageProvider is the uniform shape every upstream
 // k8s.io/kubernetes/pkg/registry/<group>/rest aggregator satisfies: given a
@@ -51,14 +58,18 @@ type StandardAPIGroup struct {
 	groupName   string
 	provider    restStorageProvider
 	legacy      bool
+	// disabledResources are resources of the group's resolved version that
+	// stay unserved - see DisableUnservedResources.
+	disabledResources []string
 	// version is filled in by ResolveStandardGroupVersions.
 	version schema.GroupVersion
 }
 
 // StandardAPIGroups returns the standard Kubernetes API groups
 // InstallStandardAPIGroups wires storage for: core v1, apps/v1, batch/v1,
-// rbac.authorization.k8s.io/v1, authorization.k8s.io/v1, networking.k8s.io,
-// storage.k8s.io, coordination.k8s.io. Each provider comes from an upstream
+// rbac.authorization.k8s.io/v1, authorization.k8s.io/v1,
+// admissionregistration.k8s.io/v1, networking.k8s.io, storage.k8s.io,
+// coordination.k8s.io. Each provider comes from an upstream
 // k8s.io/kubernetes/pkg/registry/<group>/rest
 // aggregator instead of hand-written REST storage (see the PRD's "Reusing
 // upstream registry storage" section). That upstream code is built against
@@ -86,6 +97,20 @@ func StandardAPIGroups(authz authorizer.Authorizer) []StandardAPIGroup {
 		{
 			displayName: "authorization.k8s.io", groupName: authorizationv1.GroupName,
 			provider: authorizationrest.RESTStorageProvider{Authorizer: authz, RuleResolver: ruleResolverFor(authz)},
+		},
+		{
+			// Only the webhook configurations are served: the
+			// ValidatingAdmissionPolicy plugin isn't run (see
+			// DefaultAdmissionPlugins), so serving policies would store
+			// them without ever enforcing them. DiscoveryClient is only
+			// consulted by that policy storage; it must be set if the
+			// policy resources are ever enabled.
+			displayName: "admissionregistration.k8s.io", groupName: admissionregistrationv1.GroupName,
+			provider: admissionregistrationrest.RESTStorageProvider{Authorizer: authz},
+			disabledResources: []string{
+				resourceValidatingAdmissionPolicies,
+				resourceValidatingAdmissionPolicyBindings,
+			},
 		},
 		{displayName: "networking.k8s.io", groupName: networkingv1.GroupName, provider: networkingrest.RESTStorageProvider{}},
 		{displayName: "storage.k8s.io", groupName: storagev1.GroupName, provider: storagerest.RESTStorageProvider{}},
@@ -129,6 +154,20 @@ func GroupVersions(groups []StandardAPIGroup) []schema.GroupVersion {
 	}
 
 	return versions
+}
+
+// DisableUnservedResources turns off each group's disabledResources in
+// resourceConfig. SetupAPIServerConfig enables whole versions, which enables
+// every resource in them; this narrows that back down. Every delegate config
+// shares the same resourceConfig, so the resources stay unserved server-wide.
+// Must run after ResolveStandardGroupVersions and before
+// InstallStandardAPIGroups.
+func DisableUnservedResources(resourceConfig *apiserverstorage.ResourceConfig, groups []StandardAPIGroup) {
+	for _, group := range groups {
+		for _, resource := range group.disabledResources {
+			resourceConfig.DisableResources(group.version.WithResource(resource))
+		}
+	}
 }
 
 // InstallStandardAPIGroups wires REST storage for every entry in groups onto
