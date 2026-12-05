@@ -23,7 +23,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
+	corev1listers "k8s.io/client-go/listers/core/v1"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/kubernetes/pkg/serviceaccount"
 )
 
@@ -71,7 +73,7 @@ func newTestReplica(t *testing.T, tracker k8stesting.ObjectTracker) *testReplica
 	})
 
 	factory := informers.NewSharedInformerFactory(clientset, 0)
-	provider := newSigningKeyProvider(factory.Core().V1().Secrets().Lister())
+	provider := newSigningKeyProvider(factory.Core().V1().Secrets().Lister(), clientset.CoreV1())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -273,7 +275,7 @@ func TestGetOrCreateSigningKeyLosesCreateRace(t *testing.T) {
 }
 
 // TestSigningKeyProviderNotPrimed asserts that the provider neither verifies nor signs tokens
-// before the persisted key is loaded.
+// before a key is persisted.
 func TestSigningKeyProviderNotPrimed(t *testing.T) {
 	t.Parallel()
 
@@ -282,10 +284,48 @@ func TestSigningKeyProviderNotPrimed(t *testing.T) {
 	assert.Empty(t, replica.provider.GetPublicKeys(context.Background(), ""))
 
 	_, err := replica.provider.GenerateToken(context.Background(), nil, nil)
-	require.ErrorIs(t, err, ErrSigningKeyNotLoaded)
+	require.Error(t, err)
+	assert.True(t, apierrors.IsNotFound(err), "signing must fail while no key is persisted")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	require.ErrorIs(t, replica.provider.waitForKey(ctx), context.Canceled)
+}
+
+// TestSigningKeyProviderSignsWithPersistedKey asserts that tokens are signed with the key in
+// storage even when the informer still holds the replaced key, for example during a relist that
+// delivers a recreated token Secret before the regenerated signing key Secret. The TokensController
+// never re-signs a populated token, so signing with the stale key would leave it invalid forever.
+func TestSigningKeyProviderSignsWithPersistedKey(t *testing.T) {
+	t.Parallel()
+
+	staleKey, err := generateRSAPrivateKey()
+	require.NoError(t, err)
+
+	persistedKey, err := generateRSAPrivateKey()
+	require.NoError(t, err)
+
+	staleIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	require.NoError(t, staleIndexer.Add(newSigningKeySecret(staleKey)))
+
+	liveClient := fake.NewSimpleClientset(newSigningKeySecret(persistedKey))
+
+	provider := newSigningKeyProvider(corev1listers.NewSecretLister(staleIndexer), liveClient.CoreV1())
+	require.NoError(t, provider.setKey(staleKey))
+
+	token := issueTestToken(t, &testReplica{provider: provider})
+
+	persisted, err := newLoadedSigningKey(convertRSAKeyToPEM(persistedKey))
+	require.NoError(t, err)
+
+	validator, err := serviceaccount.NewLegacyValidator(false, nil, nil)
+	require.NoError(t, err)
+
+	verifier := serviceaccount.JWTTokenAuthenticator(
+		[]string{serviceaccount.LegacyIssuer}, persisted.keysGetter, nil, validator)
+
+	_, ok, err := verifier.AuthenticateToken(context.Background(), token)
+	require.NoError(t, err)
+	assert.True(t, ok, "token must be signed with the persisted key")
 }

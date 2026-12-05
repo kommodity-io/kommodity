@@ -37,14 +37,20 @@ const (
 // through an informer-backed lister: when the signing key reconciler regenerates the
 // key, every replica picks it up without a restart.
 //
+// Tokens are signed with the key read from storage at signing time, not from the lister.
+// The TokensController never re-signs a populated token, so a token signed with a stale
+// key (for example when an informer relist delivers a recreated token Secret before the
+// regenerated signing key Secret) would stay invalid forever.
+//
 // The key is not available before the server listens (the loopback client is needed
 // to load or create the Secret), so the provider starts empty and is primed by the
-// ensure-signing-key PostStartHook. Until then it verifies no tokens and refuses to
-// sign; the hook gates readiness, so this window is never served to clients.
+// ensure-signing-key PostStartHook. Until then it verifies no tokens; the hook gates
+// readiness, so this window is never served to clients.
 //
 // It implements both serviceaccount.PublicKeysGetter and serviceaccount.TokenGenerator.
 type signingKeyProvider struct {
-	secrets corev1listers.SecretLister
+	secrets     corev1listers.SecretLister
+	liveSecrets corev1client.SecretsGetter
 
 	current atomic.Pointer[loadedSigningKey]
 
@@ -64,11 +70,16 @@ var (
 	_ serviceaccount.TokenGenerator   = (*signingKeyProvider)(nil)
 )
 
-// newSigningKeyProvider creates a provider that follows the signing key Secret through the given lister.
-func newSigningKeyProvider(secrets corev1listers.SecretLister) *signingKeyProvider {
+// newSigningKeyProvider creates a provider that verifies tokens with the signing key Secret
+// as seen by the given lister, and signs tokens with the Secret read live through liveSecrets.
+func newSigningKeyProvider(
+	secrets corev1listers.SecretLister,
+	liveSecrets corev1client.SecretsGetter,
+) *signingKeyProvider {
 	return &signingKeyProvider{
-		secrets: secrets,
-		ready:   make(chan struct{}),
+		secrets:     secrets,
+		liveSecrets: liveSecrets,
+		ready:       make(chan struct{}),
 	}
 }
 
@@ -113,15 +124,29 @@ func (p *signingKeyProvider) GetPublicKeys(ctx context.Context, keyIDHint string
 	return loaded.keysGetter.GetPublicKeys(ctx, keyIDHint)
 }
 
-// GenerateToken signs a token with the current signing key.
+// GenerateToken signs a token with the signing key currently persisted in storage.
+// It fails while the signing key Secret is missing, so that no token is signed with a key
+// that is being replaced; the TokensController populates the token on its next resync.
 func (p *signingKeyProvider) GenerateToken(
 	ctx context.Context,
 	claims *jwt.Claims,
 	privateClaims any,
 ) (string, error) {
-	loaded := p.load(ctx)
-	if loaded == nil {
-		return "", ErrSigningKeyNotLoaded
+	secret, err := p.liveSecrets.Secrets(config.KommodityNamespace).
+		Get(ctx, signingKeySecretName, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("failed to get signing key secret: %w", err)
+	}
+
+	keyPEM := secret.Data[reconciler.SigningKeyDataKey]
+	if len(keyPEM) == 0 {
+		return "", fmt.Errorf("%w: signing key secret exists but missing: %s",
+			ErrDataMissingFromSecret, reconciler.SigningKeyDataKey)
+	}
+
+	loaded, err := p.refresh(keyPEM)
+	if err != nil {
+		return "", err
 	}
 
 	token, err := loaded.tokenGenerator.GenerateToken(ctx, claims, privateClaims)
@@ -171,11 +196,11 @@ func (p *signingKeyProvider) load(ctx context.Context) *loadedSigningKey {
 	}
 
 	keyPEM := secret.Data[reconciler.SigningKeyDataKey]
-	if len(keyPEM) == 0 || bytes.Equal(keyPEM, cached.keyPEM) {
+	if len(keyPEM) == 0 {
 		return cached
 	}
 
-	loaded, err := newLoadedSigningKey(keyPEM)
+	loaded, err := p.refresh(keyPEM)
 	if err != nil {
 		logging.FromContext(ctx).Warn("Ignoring invalid signing key in secret, keeping the current key",
 			zap.String("secret", signingKeySecretName),
@@ -185,12 +210,27 @@ func (p *signingKeyProvider) load(ctx context.Context) *loadedSigningKey {
 		return cached
 	}
 
-	// Only replace the key we read, so a concurrent refresh is not overwritten by an older one.
-	if p.current.CompareAndSwap(cached, loaded) {
-		return loaded
+	return loaded
+}
+
+// refresh returns the signing key for keyPEM, parsing it only if it differs from the current
+// key, and makes it the current key.
+func (p *signingKeyProvider) refresh(keyPEM []byte) (*loadedSigningKey, error) {
+	cached := p.current.Load()
+	if cached != nil && bytes.Equal(keyPEM, cached.keyPEM) {
+		return cached, nil
 	}
 
-	return p.current.Load()
+	loaded, err := newLoadedSigningKey(keyPEM)
+	if err != nil {
+		return nil, err
+	}
+
+	// Only replace the key we compared against, so a concurrent refresh is not overwritten.
+	// The caller still uses the key it read either way.
+	p.current.CompareAndSwap(cached, loaded)
+
+	return loaded, nil
 }
 
 // getOrCreateSigningKey returns the ServiceAccount signing key persisted in the signing key

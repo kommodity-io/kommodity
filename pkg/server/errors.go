@@ -29,6 +29,4 @@ var (
 	ErrNotSupportedInKommodity = errors.New("not supported in Kommodity")
 	// ErrDataMissingFromSecret indicates that expected data is missing from a secret.
 	ErrDataMissingFromSecret = errors.New("expected data missing from secret")
-	// ErrSigningKeyNotLoaded indicates that the service account signing key has not been loaded yet.
-	ErrSigningKeyNotLoaded = errors.New("service account signing key not loaded yet")
 )

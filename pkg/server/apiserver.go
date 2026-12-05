@@ -87,7 +87,9 @@ func setupAPIServerConfig(ctx context.Context,
 	// be loaded or created once the server listens, because the loopback client needs to
 	// connect to it, so the provider is primed later by the ensure-signing-key PostStartHook
 	// and then follows the Secret through the shared informer.
-	signingKey := newSigningKeyProvider(genericServerConfig.SharedInformerFactory.Core().V1().Secrets().Lister())
+	signingKey := newSigningKeyProvider(
+		genericServerConfig.SharedInformerFactory.Core().V1().Secrets().Lister(),
+		kubeClient.CoreV1())
 
 	err = applyAuth(ctx, cfg, genericServerConfig, signingKey)
 	if err != nil {
