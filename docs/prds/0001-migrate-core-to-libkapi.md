@@ -251,7 +251,13 @@ Known differences on the `libkapi` core:
 - Authentication enabled with an empty admin group fails startup instead
   of denying every request.
 - `libkapi` owns ServiceAccount signing-key rotation (in the same Secret as
-  before); Kommodity's `SigningKeyReconciler` doesn't run.
+  before); Kommodity's `SigningKeyReconciler` doesn't run. So rotation no
+  longer stamps the `kommodity.io/signing-key-updated` annotation on each
+  cluster's autoscaler ConfigMap. That annotation predates #388, since when
+  the autoscaler reconciler refreshes workload kubeconfigs straight from
+  the token Secrets, which `libkapi` recreates with their labels intact. This
+  is based on reading the code; verify a key rotation with a running
+  autoscaler in staging.
 
 Before making it the default: run it in staging with authentication, OIDC
 and audit enabled; add `make run-parity-integration-test-libkapi` to CI; and
