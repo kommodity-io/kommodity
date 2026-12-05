@@ -9,7 +9,6 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/storage"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	genericregistry "k8s.io/apiserver/pkg/registry/generic/registry"
@@ -17,7 +16,6 @@ import (
 	"k8s.io/apiserver/pkg/storage/names"
 	"k8s.io/apiserver/pkg/storage/storagebackend"
 	"k8s.io/apiserver/pkg/storage/storagebackend/factory"
-	"k8s.io/kubernetes/pkg/api/legacyscheme"
 	"sigs.k8s.io/structured-merge-diff/v4/fieldpath"
 )
 
@@ -36,14 +34,8 @@ type volumeAttachmentStrategy struct {
 	names.NameGenerator
 }
 
-// Strategy is the default logic that applies when creating and updating
-// VolumeAttachment objects via the REST API.
-//
-//nolint:gochecknoglobals // Strategy is intended to be global.
-var Strategy = volumeAttachmentStrategy{legacyscheme.Scheme, names.SimpleNameGenerator}
-
 // NewVolumeAttachmentREST creates a REST interface for storagev1 VolumeAttachment resource.
-func NewVolumeAttachmentREST(storageConfig storagebackend.Config, _ runtime.Scheme) (rest.Storage, error) {
+func NewVolumeAttachmentREST(storageConfig storagebackend.Config, scheme runtime.Scheme) (rest.Storage, error) {
 	store, _, err := factory.Create(
 		*storageConfig.ForResource(corev1.Resource(volumeAttachmentResource)),
 		func() runtime.Object { return &storagev1.VolumeAttachment{} },
@@ -59,7 +51,10 @@ func NewVolumeAttachmentREST(storageConfig storagebackend.Config, _ runtime.Sche
 		Codec:   storageConfig.Codec,
 	}
 
-	volumeAttachmentStrategy := Strategy
+	volumeAttachmentStrategy := volumeAttachmentStrategy{
+		ObjectTyper:   &scheme,
+		NameGenerator: names.SimpleNameGenerator,
+	}
 
 	restStore := &genericregistry.Store{
 		NewFunc:       func() runtime.Object { return &storagev1.VolumeAttachment{} },
@@ -186,41 +181,4 @@ func (volumeAttachmentStrategy) Canonicalize(_ runtime.Object) {
 
 func (volumeAttachmentStrategy) AllowUnconditionalUpdate() bool {
 	return false
-}
-
-// volumeAttachmentStatusStrategy implements behavior for VolumeAttachmentStatus subresource.
-type volumeAttachmentStatusStrategy struct {
-	volumeAttachmentStrategy
-}
-
-// StatusStrategy is the default logic that applies when creating and updating
-// VolumeAttachmentStatus subresource via the REST API.
-//
-//nolint:gochecknoglobals // Strategy is intended to be global.
-var StatusStrategy = volumeAttachmentStatusStrategy{Strategy}
-
-// GetResetFields returns the set of fields that get reset by the strategy
-// and should not be modified by the user.
-func (volumeAttachmentStatusStrategy) GetResetFields() map[fieldpath.APIVersion]*fieldpath.Set {
-	fields := map[fieldpath.APIVersion]*fieldpath.Set{
-		"storage.k8s.io/v1": fieldpath.NewSet(
-			fieldpath.MakePathOrDie("metadata"),
-			fieldpath.MakePathOrDie("spec"),
-		),
-	}
-
-	return fields
-}
-
-// PrepareForUpdate sets the Status fields which is not allowed to be set by an end user updating a VolumeAttachment.
-func (volumeAttachmentStatusStrategy) PrepareForUpdate(_ context.Context, obj, old runtime.Object) {
-	newVolumeAttachment, okNew := obj.(*storagev1.VolumeAttachment)
-	oldVolumeAttachment, okOld := old.(*storagev1.VolumeAttachment)
-
-	if !okNew || !okOld {
-		return
-	}
-
-	newVolumeAttachment.Spec = oldVolumeAttachment.Spec
-	metav1.ResetObjectMetaForStatus(&newVolumeAttachment.ObjectMeta, &oldVolumeAttachment.ObjectMeta)
 }
