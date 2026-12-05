@@ -60,12 +60,15 @@ func namespacedResources() []string {
 // old-layout keys, so they see every migrated object as deleted, and they
 // react to that - for example by regenerating the ServiceAccount signing key.
 // Any old-layout writes made after the migration completed are therefore
-// left alone rather than migrated. If an older replica writes while the
-// migration runs, the most recent write wins when an old and a new copy of an
-// object disagree - Kine revisions are global, so that is the same outcome as
-// both writes going to one key. Objects that already collided under the old
-// layout can't be recovered: only the one that survived is moved, to the
-// namespace recorded in it.
+// left alone rather than migrated. Until the migration completes, no replica
+// serves the new layout, so namespace-scoped keys are only written by the
+// migration itself: if one already exists, an interrupted run copied it, and
+// the old-layout key holds the same or a more recent version, which wins. The
+// one write that can't be told apart is an older replica deleting an object
+// after an interrupted run copied it but before that run deleted the old key:
+// the copy survives. Objects that already collided under the old layout can't
+// be recovered: only the one that survived is moved, to the namespace
+// recorded in it.
 func MigrateNamespacedKeys(ctx context.Context, cfg *config.KommodityConfig) error {
 	return migrateNamespacedKeysWithLock(ctx, cfg, defaultLockSettings())
 }
@@ -201,11 +204,9 @@ func migrateKey(
 			if err != nil {
 				return false, err
 			}
-
-			ownCopy = copyRef{}
 		}
 
-		changed, copied, err := moveKey(ctx, store, newKey, entry, ownCopy)
+		changed, copied, err := moveKey(ctx, store, newKey, entry)
 		if err != nil {
 			return false, err
 		}
@@ -228,19 +229,18 @@ type copyRef struct {
 
 // moveKey copies entry to newKey and deletes its old key. If the old key was
 // changed meanwhile, it returns the old key's latest version to move instead,
-// along with the copy just made, which that next attempt must not mistake for
-// an independent, newer write. If the old key was deleted meanwhile, that
-// deletion is the most recent write, so the copy is undone.
+// along with the copy just made, so it can be undone if that version belongs
+// in another namespace. If the old key was deleted meanwhile, that deletion is
+// the most recent write, so the copy is undone.
 func moveKey(
 	ctx context.Context,
 	store clientv3.KV,
 	newKey string,
 	entry *mvccpb.KeyValue,
-	ownCopy copyRef,
 ) (*mvccpb.KeyValue, copyRef, error) {
 	oldKey := string(entry.Key)
 
-	copyRevision, err := copyToNewKey(ctx, store, newKey, entry, ownCopy.revision)
+	copyRevision, err := copyToNewKey(ctx, store, newKey, entry)
 	if err != nil {
 		return nil, copyRef{}, err
 	}
@@ -287,27 +287,22 @@ func moveKey(
 	return nil, copyRef{}, nil
 }
 
-// copyTarget is one attempt's copy of entry to newKey. ownCopyRevision is the
-// revision of a copy an earlier attempt made at newKey, which entry is newer
-// than whatever that revision says.
+// copyTarget is one attempt's copy of entry to newKey.
 type copyTarget struct {
-	newKey          string
-	entry           *mvccpb.KeyValue
-	ownCopyRevision int64
-	putOpts         []clientv3.OpOption
+	newKey  string
+	entry   *mvccpb.KeyValue
+	putOpts []clientv3.OpOption
 }
 
-// copyToNewKey makes newKey hold entry's object, unless newKey holds a more
-// recent write. It returns the revision newKey has if it now holds exactly
-// entry's value, and 0 if it kept a more recent write.
+// copyToNewKey makes newKey hold entry's object, returning the revision
+// newKey has once it does.
 func copyToNewKey(
 	ctx context.Context,
 	store clientv3.KV,
 	newKey string,
 	entry *mvccpb.KeyValue,
-	ownCopyRevision int64,
 ) (int64, error) {
-	target := copyTarget{newKey: newKey, entry: entry, ownCopyRevision: ownCopyRevision}
+	target := copyTarget{newKey: newKey, entry: entry}
 	if entry.Lease != 0 {
 		// Events expire via a lease; keep them expiring.
 		target.putOpts = []clientv3.OpOption{clientv3.WithLease(clientv3.LeaseID(entry.Lease))}
@@ -326,8 +321,8 @@ func copyToNewKey(
 			return created.Header.Revision, nil
 		}
 
-		// newKey already exists: an interrupted earlier run copied it, or
-		// it was written through the new layout since.
+		// newKey already exists: an interrupted earlier run or attempt
+		// copied it.
 		dest, err := getKey(ctx, store, newKey)
 		if err != nil {
 			return 0, err
@@ -352,28 +347,18 @@ func copyToNewKey(
 }
 
 // reconcileExisting settles an already existing newKey (dest) with
-// target.entry: the most recent write wins. It reports settled=false if newKey
-// changed in between, so the caller has to look at it again.
+// target.entry. dest is a copy an interrupted run or attempt made of an
+// earlier or the same version of the old key, whatever its revision says, so
+// target.entry wins. It reports settled=false if newKey changed in between, so
+// the caller has to look at it again.
 func reconcileExisting(
 	ctx context.Context,
 	store clientv3.KV,
 	target copyTarget,
 	dest *mvccpb.KeyValue,
 ) (int64, bool, error) {
-	logger := logging.FromContext(ctx)
-
 	if bytes.Equal(dest.Value, target.entry.Value) {
 		return dest.ModRevision, true, nil
-	}
-
-	ownCopy := dest.ModRevision == target.ownCopyRevision
-
-	// Our own earlier copy is older than entry, whatever its revision says.
-	if !ownCopy && dest.ModRevision > target.entry.ModRevision {
-		logger.Warn("Keeping the newer namespace-scoped copy of a conflicting object",
-			zap.String("key", target.newKey), zap.String("staleKey", string(target.entry.Key)))
-
-		return 0, true, nil
 	}
 
 	updated, err := store.Txn(ctx).
@@ -389,10 +374,8 @@ func reconcileExisting(
 		return 0, false, nil
 	}
 
-	if !ownCopy {
-		logger.Warn("Replaced an older namespace-scoped copy of a conflicting object",
-			zap.String("key", target.newKey), zap.String("newerKey", string(target.entry.Key)))
-	}
+	logging.FromContext(ctx).Info("Replaced a stale copy left by an interrupted storage key migration",
+		zap.String("key", target.newKey), zap.String("sourceKey", string(target.entry.Key)))
 
 	return updated.Header.Revision, true, nil
 }

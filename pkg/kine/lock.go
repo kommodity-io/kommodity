@@ -22,6 +22,12 @@ const (
 	migrationLockRenewInterval = 10 * time.Second
 	// migrationLockRetryInterval is how often a waiting replica retries.
 	migrationLockRetryInterval = 2 * time.Second
+	// migrationLockSafetyMargin is how long before the lock could expire the
+	// holder stops, leaving its last requests time to complete.
+	migrationLockSafetyMargin = 5 * time.Second
+	// migrationLockReleaseTimeout bounds releasing the lock, so an unreachable
+	// Kine can't stop the migration from returning.
+	migrationLockReleaseTimeout = 5 * time.Second
 )
 
 // lockSettings are migrationLock's timings, overridable in tests.
@@ -29,6 +35,7 @@ type lockSettings struct {
 	ttlSeconds    int64
 	renewInterval time.Duration
 	retryInterval time.Duration
+	safetyMargin  time.Duration
 }
 
 func defaultLockSettings() lockSettings {
@@ -36,7 +43,15 @@ func defaultLockSettings() lockSettings {
 		ttlSeconds:    migrationLockTTLSeconds,
 		renewInterval: migrationLockRenewInterval,
 		retryInterval: migrationLockRetryInterval,
+		safetyMargin:  migrationLockSafetyMargin,
 	}
+}
+
+// validity is how long after a write was sent the lock is still held: Kine
+// expires a leased key a TTL after it stored the write, which can't be
+// earlier than when it was sent.
+func (s lockSettings) validity() time.Duration {
+	return time.Duration(s.ttlSeconds)*time.Second - s.safetyMargin
 }
 
 // migrationLock is a mutex shared through Kine by every replica. Kine
@@ -48,7 +63,10 @@ type migrationLock struct {
 	holder   string
 	leaseID  clientv3.LeaseID
 	revision int64
-	settings lockSettings
+	// heldUntil is when the lock may expire, counted from when its last
+	// successful write was sent.
+	heldUntil time.Time
+	settings  lockSettings
 }
 
 // withMigrationLock runs work while holding the migration lock, waiting for
@@ -82,7 +100,10 @@ func withMigrationLock(
 	cancel(nil)
 	<-keepAliveDone
 
-	releaseErr := lock.release(context.WithoutCancel(ctx))
+	releaseCtx, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), migrationLockReleaseTimeout)
+	defer cancelRelease()
+
+	releaseErr := lock.release(releaseCtx)
 
 	if errors.Is(lost, ErrMigrationLockLost) {
 		return fmt.Errorf("storage key migration stopped: %w", lost)
@@ -106,6 +127,8 @@ func acquireMigrationLock(ctx context.Context, client *clientv3.Client, settings
 	holder := uuid.NewString()
 
 	for {
+		sent := time.Now()
+
 		resp, err := client.Txn(ctx).
 			If(clientv3.Compare(clientv3.ModRevision(migrationLockKey), "=", 0)).
 			Then(clientv3.OpPut(migrationLockKey, holder, clientv3.WithLease(lease.ID))).
@@ -116,11 +139,12 @@ func acquireMigrationLock(ctx context.Context, client *clientv3.Client, settings
 
 		if resp.Succeeded {
 			return &migrationLock{
-				store:    client.KV,
-				holder:   holder,
-				leaseID:  lease.ID,
-				revision: resp.Header.Revision,
-				settings: settings,
+				store:     client.KV,
+				holder:    holder,
+				leaseID:   lease.ID,
+				revision:  resp.Header.Revision,
+				heldUntil: sent.Add(settings.validity()),
+				settings:  settings,
 			}, nil
 		}
 
@@ -136,11 +160,15 @@ func acquireMigrationLock(ctx context.Context, client *clientv3.Client, settings
 
 // keepAlive refreshes the lock until ctx is done. It cancels ctx with
 // ErrMigrationLockLost once another replica holds the lock, or once the lock
-// hasn't been refreshed for a whole TTL and so may have expired.
+// may have expired because no refresh succeeded in time. The latter happens
+// on a timer, so a stalled refresh can't delay it.
 func (l *migrationLock) keepAlive(ctx context.Context, cancel context.CancelCauseFunc) {
 	logger := logging.FromContext(ctx)
-	ttl := time.Duration(l.settings.ttlSeconds) * time.Second
-	lastRenewed := time.Now()
+
+	expiry := time.AfterFunc(time.Until(l.heldUntil), func() {
+		cancel(fmt.Errorf("%w: not refreshed before it may have expired", ErrMigrationLockLost))
+	})
+	defer expiry.Stop()
 
 	ticker := time.NewTicker(l.settings.renewInterval)
 	defer ticker.Stop()
@@ -153,24 +181,35 @@ func (l *migrationLock) keepAlive(ctx context.Context, cancel context.CancelCaus
 		}
 
 		err := l.renew(ctx)
-		if err == nil {
-			lastRenewed = time.Now()
-
-			continue
-		}
-
-		if errors.Is(err, ErrMigrationLockLost) || time.Since(lastRenewed) >= ttl {
-			cancel(fmt.Errorf("%w: %w", ErrMigrationLockLost, err))
+		if errors.Is(err, ErrMigrationLockLost) {
+			cancel(err)
 
 			return
 		}
 
-		logger.Warn("Failed to refresh the storage key migration lock, retrying", zap.Error(err))
+		if err != nil {
+			logger.Warn("Failed to refresh the storage key migration lock, retrying", zap.Error(err))
+
+			continue
+		}
+
+		if !expiry.Stop() {
+			return // It expired while the refresh was in flight.
+		}
+
+		expiry.Reset(time.Until(l.heldUntil))
 	}
 }
 
+// renew rewrites the lock to restart its TTL. The request can't outlast the
+// lock: past heldUntil, a successful write no longer proves it was held.
 func (l *migrationLock) renew(ctx context.Context) error {
-	resp, err := l.store.Txn(ctx).
+	renewCtx, cancel := context.WithDeadline(ctx, l.heldUntil)
+	defer cancel()
+
+	sent := time.Now()
+
+	resp, err := l.store.Txn(renewCtx).
 		If(clientv3.Compare(clientv3.ModRevision(migrationLockKey), "=", l.revision)).
 		Then(clientv3.OpPut(migrationLockKey, l.holder, clientv3.WithLease(l.leaseID))).
 		Else(clientv3.OpGet(migrationLockKey)).
@@ -184,6 +223,7 @@ func (l *migrationLock) renew(ctx context.Context) error {
 	}
 
 	l.revision = resp.Header.Revision
+	l.heldUntil = sent.Add(l.settings.validity())
 
 	return nil
 }

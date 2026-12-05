@@ -56,9 +56,11 @@ func TestMigrateKeyResolvesConflictingCopies(t *testing.T) {
 			wantValue: testObject("2"),
 		},
 		{
-			name:      "the new-layout write is newer",
+			// An interrupted run read v1, an older replica then wrote v2,
+			// and the run copied the stale v1 before it was interrupted.
+			name:      "an interrupted run copied a version that was since replaced",
 			seed:      []struct{ key, value string }{{testLegacyKey, testObject("2")}, {testNewKey, testObject("1")}},
-			wantValue: testObject("1"),
+			wantValue: testObject("2"),
 		},
 	}
 
@@ -257,6 +259,64 @@ func TestWithMigrationLockStopsWhenLockIsLost(t *testing.T) {
 	}
 
 	require.NoError(t, usurper.release(ctx))
+}
+
+// TestMigrationLockExpiresDuringStalledRefresh: a refresh that never returns
+// must not keep the holder's work running once the lock may have expired.
+func TestMigrationLockExpiresDuringStalledRefresh(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	client := startTestKine(ctx, t)
+
+	lock, err := acquireMigrationLock(ctx, client, fastLockSettings(1))
+	require.NoError(t, err)
+
+	unblock := make(chan struct{})
+
+	t.Cleanup(func() { close(unblock) })
+
+	lock.store = stalledKV{KV: client.KV, unblock: unblock}
+
+	lockCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	go lock.keepAlive(lockCtx, cancel)
+
+	select {
+	case <-lockCtx.Done():
+		require.ErrorIs(t, context.Cause(lockCtx), ErrMigrationLockLost)
+	case <-time.After(testEventually):
+		require.Fail(t, "a stalled refresh kept the lock's holder running")
+	}
+}
+
+// stalledKV's transactions don't return until unblock is closed, whatever
+// their context says, like a request stuck on an unresponsive connection.
+type stalledKV struct {
+	clientv3.KV
+
+	unblock <-chan struct{}
+}
+
+func (s stalledKV) Txn(context.Context) clientv3.Txn {
+	return stalledTxn{unblock: s.unblock}
+}
+
+type stalledTxn struct {
+	unblock <-chan struct{}
+}
+
+func (t stalledTxn) If(...clientv3.Cmp) clientv3.Txn { return t }
+
+func (t stalledTxn) Then(...clientv3.Op) clientv3.Txn { return t }
+
+func (t stalledTxn) Else(...clientv3.Op) clientv3.Txn { return t }
+
+func (t stalledTxn) Commit() (*clientv3.TxnResponse, error) {
+	<-t.unblock
+
+	return nil, context.Canceled
 }
 
 func TestConcurrentMigrationsAgree(t *testing.T) {
