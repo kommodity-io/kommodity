@@ -20,7 +20,7 @@ const (
 )
 
 // TestNamespacedObjectsAreIsolated checks that same-named namespaced objects
-// in different namespaces are independent. pkg/storage used to key them
+// in different namespaces are independent. Kommodity used to key them
 // without their namespace, so creating the second one failed with
 // AlreadyExists and reading it returned the first namespace's object.
 func TestNamespacedObjectsAreIsolated(t *testing.T) {

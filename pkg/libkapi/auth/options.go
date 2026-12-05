@@ -100,7 +100,7 @@ func resolveAuthorizer(cfg *config, logger *slog.Logger) authorizer.Authorizer {
 // BuildUnionAuthenticator assembles the final union authenticator from the
 // individual strategy authenticators. If all are nil, returns anonymous
 // (the libkapi default). Otherwise chains them with anonymous as the
-// fallback, matching pkg/server/auth.go's authenticator ordering. Custom
+// fallback. Custom
 // authenticators (see WithAuthenticator) are tried after OIDC and
 // ServiceAccount, in the order given; nil entries are skipped.
 func BuildUnionAuthenticator(

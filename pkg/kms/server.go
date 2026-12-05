@@ -13,10 +13,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/kommodity-io/kommodity/pkg/combinedserver"
 	"github.com/kommodity-io/kommodity/pkg/config"
+	"github.com/kommodity-io/kommodity/pkg/libkapi"
 	"github.com/siderolabs/kms-client/api/kms"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -153,11 +152,11 @@ func (s *ServiceServer) Unseal(ctx context.Context, req *kms.Request) (*kms.Resp
 	return nil, fmt.Errorf("%w: secret %s", ErrNoMatchingSecret, secretName)
 }
 
-// NewGRPCServerFactory returns an initializer function that initializes the mock KMS service.
-func NewGRPCServerFactory(cfg *config.KommodityConfig) combinedserver.GRPCServerFactory {
-	return func(srv *grpc.Server) error {
+// NewServerFactory registers the KMS service on the server's gRPC server.
+func NewServerFactory(cfg *config.KommodityConfig) libkapi.ServerFactory {
+	return func(serverCtx *libkapi.Ctx) error {
 		// Create a new KMS service server and register it with the gRPC server.
-		kms.RegisterKMSServiceServer(srv, &ServiceServer{config: cfg})
+		kms.RegisterKMSServiceServer(serverCtx.GRPCServer(), &ServiceServer{config: cfg})
 
 		return nil
 	}

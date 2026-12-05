@@ -337,7 +337,6 @@ make compose-up                       # build and run Kommodity in Docker (with 
 make compose-down                     # tear down the compose stack (COMPOSE_PROJECT_NAME=<name> to pick one)
 make compose-down-all                 # tear down every compose stack started from this repo
 make run-parity-integration-test      # check API CRUD/watch/selector behavior against the running Kommodity container
-make run-parity-integration-test-legacy   # same, against the deprecated legacy API server core (KOMMODITY_LEGACY_API_SERVER=true)
 make run-kubevirt-integration-test    # deploy a workload cluster on local KubeVirt
 make run-scaleway-integration-test    # deploy a workload cluster on Scaleway (costs $$)
 make run-hetzner-integration-test     # deploy a workload cluster on Hetzner Cloud (costs $$)
@@ -452,7 +451,6 @@ The default audit policy is [`pkg/auditlog/audit-policy.yaml`](pkg/auditlog/audi
 | `KOMMODITY_GARBAGE_COLLECTOR_WORKERS`              | Number of garbage collector workers                                     | `5`                                                          |
 | `KOMMODITY_GARBAGE_COLLECTOR_SYNC_PERIOD`          | Resync period for the garbage collector                                 | `30s`                                                        |
 | `KOMMODITY_GARBAGE_COLLECTOR_INITIAL_SYNC_TIMEOUT` | Timeout waiting for initial informer sync                               | `60s`                                                        |
-| `KOMMODITY_LEGACY_API_SERVER`                      | Run the deprecated legacy API server core; removed in the next release   | `false`                                                      |
 
 Provider settings are managed in
 [`pkg/provider/providers.yaml`](pkg/provider/providers.yaml): name, repository,

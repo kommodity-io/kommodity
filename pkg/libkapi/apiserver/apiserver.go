@@ -26,7 +26,7 @@ import (
 	kubernetesopenapi "k8s.io/kubernetes/pkg/generated/openapi"
 )
 
-// sharedInformerResyncPeriod matches pkg/server's own default.
+// sharedInformerResyncPeriod is the resync period of the shared informers.
 const sharedInformerResyncPeriod = 10 * time.Minute
 
 // SetupAPIServerConfig builds the generic apiserver config shared by the

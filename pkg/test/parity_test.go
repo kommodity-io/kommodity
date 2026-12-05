@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kommodity-io/kommodity/pkg/test/helpers"
 	"github.com/stretchr/testify/require"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -22,19 +21,19 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// This file holds the "Phase 0" parity/contract tests described in
-// docs/prds/0001-migrate-core-to-libkapi.md: they pin down the externally
-// observable behavior of the current pkg/server-backed API server
-// (CRUD, list with a label selector, watch, defaulting, delete semantics)
-// for every resource group pkg/server serves today, so a future libkapi-
-// backed server can be checked against the same assertions.
+// This file holds the parity/contract tests from
+// docs/prds/0001-migrate-core-to-libkapi.md. Written to compare the former
+// pkg/server core with the libkapi core, they now pin down the API server's
+// externally observable behavior: CRUD, list with a label selector, watch,
+// defaulting, and delete semantics for every resource group it serves, plus a
+// provider resource's lifecycle through Kommodity's own webhooks and
+// controllers.
 //
-// They deliberately do not exercise RBAC *enforcement* — this test
-// environment runs with KOMMODITY_INSECURE_DISABLE_AUTHENTICATION=true,
-// which wires an always-allow authorizer (see pkg/server/auth.go), so
-// every request here is allowed regardless of RBAC state. Authorization
-// parity needs its own test environment with authentication enabled and
-// is left for a follow-up.
+// They deliberately do not exercise RBAC *enforcement* - this test
+// environment runs with KOMMODITY_INSECURE_DISABLE_AUTHENTICATION=true, under
+// which every request is allowed regardless of RBAC state. Authorization
+// parity needs its own test environment with authentication enabled and is
+// left for a follow-up.
 
 const (
 	parityNamespace    = "default"
@@ -144,66 +143,6 @@ func TestParityCoreV1ServiceAccountCRUD(t *testing.T) {
 	})
 
 	_, err = client.CoreV1().ServiceAccounts(parityNamespace).Get(ctx, created.Name, metav1.GetOptions{})
-	require.NoError(t, err)
-}
-
-func TestParityCoreV1ServiceCRUD(t *testing.T) {
-	t.Parallel()
-	skipUnlessLegacyAPIServer(t)
-
-	client, err := kubernetes.NewForConfig(env.KommodityCfg)
-	require.NoError(t, err)
-
-	ctx := context.Background()
-
-	created, err := client.CoreV1().Services(parityNamespace).Create(ctx, &corev1.Service{
-		GenerateName: "parity-svc-",
-		Spec: corev1.ServiceSpec{
-			ClusterIP: corev1.ClusterIPNone,
-			Ports:     []corev1.ServicePort{{Port: 80}},
-		},
-	}, metav1.CreateOptions{})
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		_ = client.CoreV1().Services(parityNamespace).Delete(ctx, created.Name, metav1.DeleteOptions{})
-	})
-
-	fetched, err := client.CoreV1().Services(parityNamespace).Get(ctx, created.Name, metav1.GetOptions{})
-	require.NoError(t, err)
-	require.Len(t, fetched.Spec.Ports, 1)
-}
-
-// TestParityCoreV1EndpointsCRUD covers corev1.Endpoints, which pkg/server
-// still serves today but which libkapi's own core v1 group does not wire
-// at all (see the PRD's gap analysis) — it is deprecated upstream in favor
-// of discoveryv1.EndpointSlice, but stays load-bearing for this parity
-// check until Kommodity itself drops it.
-//
-//nolint:staticcheck // corev1.Endpoints is deprecated upstream; still served by pkg/server today.
-func TestParityCoreV1EndpointsCRUD(t *testing.T) {
-	t.Parallel()
-	skipUnlessLegacyAPIServer(t)
-
-	client, err := kubernetes.NewForConfig(env.KommodityCfg)
-	require.NoError(t, err)
-
-	ctx := context.Background()
-
-	created, err := client.CoreV1().Endpoints(parityNamespace).Create(ctx, &corev1.Endpoints{
-		GenerateName: "parity-ep-",
-		Subsets: []corev1.EndpointSubset{{
-			Addresses: []corev1.EndpointAddress{{IP: "10.0.0.1"}},
-			Ports:     []corev1.EndpointPort{{Port: 80}},
-		}},
-	}, metav1.CreateOptions{})
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		_ = client.CoreV1().Endpoints(parityNamespace).Delete(ctx, created.Name, metav1.DeleteOptions{})
-	})
-
-	_, err = client.CoreV1().Endpoints(parityNamespace).Get(ctx, created.Name, metav1.GetOptions{})
 	require.NoError(t, err)
 }
 
@@ -493,16 +432,4 @@ func TestParityProviderClusterLifecycle(t *testing.T) {
 
 		return apierrors.IsNotFound(err)
 	}, parityControllerTimeout, parityPollInterval, "the CAPI controller never finished deleting the Cluster")
-}
-
-// skipUnlessLegacyAPIServer skips tests for resources only the deprecated
-// pkg/server core serves: Kommodity needs no Services or Endpoints of its own,
-// so the libkapi core deliberately doesn't serve them (see the PRD's Phase 1
-// findings).
-func skipUnlessLegacyAPIServer(t *testing.T) {
-	t.Helper()
-
-	if !helpers.LegacyAPIServer() {
-		t.Skip("only the legacy API server core serves Services and Endpoints")
-	}
 }

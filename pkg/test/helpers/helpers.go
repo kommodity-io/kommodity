@@ -131,10 +131,6 @@ func startKommodityContainer(ctx context.Context, networkName string) (tc.Contai
 		"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
 	}
 
-	if LegacyAPIServer() {
-		env[EnvLegacyAPIServer] = strconv.FormatBool(true)
-	}
-
 	kommodity, err := tc.GenericContainer(ctx, tc.GenericContainerRequest{
 		Image:        "kommodity:latest",
 		Networks:     []string{networkName},

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	// registryPrefix is the storage prefix every pkg/storage resource lives under.
+	// registryPrefix is the storage prefix every Kubernetes resource lives under.
 	registryPrefix = "/registry/"
 	// maxKeyMigrationAttempts bounds how often moving one object is retried
 	// while other writers keep changing it.
@@ -29,8 +29,8 @@ const (
 	migrationDoneKey = "/kommodity/migrations/namespaced-storage-keys"
 )
 
-// namespacedResources are the namespaced resources whose pkg/storage stores
-// used to key objects as /registry/<resource>/<name>, ignoring the
+// namespacedResources are the namespaced resources Kommodity's former
+// hand-written stores used to key as /registry/<resource>/<name>, ignoring the
 // namespace, so same-named objects in different namespaces overwrote each
 // other. They now use upstream's /registry/<resource>/<namespace>/<name>.
 func namespacedResources() []string {
@@ -442,7 +442,7 @@ func elseKV(resp *clientv3.TxnResponse) *mvccpb.KeyValue {
 }
 
 // storedNamespace reads metadata.namespace from a JSON-encoded object, as
-// pkg/storage's legacy codec writes it.
+// Kommodity's former hand-written stores wrote it.
 func storedNamespace(value []byte) (string, error) {
 	object := metav1.PartialObjectMetadata{}
 
