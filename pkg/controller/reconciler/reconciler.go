@@ -24,7 +24,9 @@ const (
 
 // SigningKeyDeps contains dependencies for the SigningKeyReconciler.
 type SigningKeyDeps struct {
-	CoreV1Client          corev1client.CoreV1Interface
+	CoreV1Client corev1client.CoreV1Interface
+	// GetOrCreateSigningKey retrieves or generates the signing key. Leave it nil when something
+	// else owns the signing key and its rotation: the SigningKeyReconciler is then not registered.
 	GetOrCreateSigningKey func(ctx context.Context, client corev1client.CoreV1Interface) (any, error)
 }
 
@@ -110,6 +112,13 @@ func setUpExtraReconcilers(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("failed to setup Azure LB probe fixer reconciler: %w", err)
 		}
+	}
+
+	// A nil GetOrCreateSigningKey means something else owns the signing key
+	// and its rotation (e.g. libkapi's own key persistence); running this
+	// reconciler as well would rotate every token twice.
+	if signingKeyDeps.GetOrCreateSigningKey == nil {
+		return nil
 	}
 
 	err = (&SigningKeyReconciler{

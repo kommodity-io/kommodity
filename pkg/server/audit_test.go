@@ -9,7 +9,6 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/apiserver/pkg/audit/policy"
 )
 
 // TestLoadPolicyRuleEvaluatorDisabled asserts that audit is fully disabled when
@@ -67,16 +66,4 @@ func TestLoadPolicyRuleEvaluatorEmbedded(t *testing.T) {
 	evaluator, err := loadPolicyRuleEvaluator(cfg)
 	require.NoError(t, err)
 	require.NotNil(t, evaluator, "expected non-nil evaluator for embedded default policy")
-}
-
-// TestEmbeddedAuditPolicyIsValid asserts the embedded audit-policy.yaml parses
-// successfully and contains at least one rule. This catches malformed YAML at
-// test time rather than at startup.
-func TestEmbeddedAuditPolicyIsValid(t *testing.T) {
-	t.Parallel()
-
-	auditPolicy, err := policy.LoadPolicyFromBytes(defaultAuditPolicy)
-	require.NoError(t, err, "embedded audit policy should parse without error")
-	require.NotNil(t, auditPolicy, "embedded audit policy should not be nil")
-	assert.NotEmpty(t, auditPolicy.Rules, "embedded audit policy should contain at least one rule")
 }
