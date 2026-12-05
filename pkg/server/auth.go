@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/rsa"
 	"fmt"
 	"net/http"
 	"slices"
@@ -160,7 +159,7 @@ func NewSelfSubjectAccessReviewREST(cfg *config.KommodityConfig) *selfsubjectacc
 
 //nolint:funlen
 func applyAuth(ctx context.Context, cfg *config.KommodityConfig,
-	config *genericapiserver.RecommendedConfig, signingKey *rsa.PrivateKey) error {
+	config *genericapiserver.RecommendedConfig, signingKey serviceaccount.PublicKeysGetter) error {
 	if !cfg.AuthConfig.Apply {
 		config.Authentication.Authenticator = authunion.New(anonymousReqAuth{})
 		config.Authorization.Authorizer = authorizerfactory.NewAlwaysAllowAuthorizer()
@@ -168,7 +167,7 @@ func applyAuth(ctx context.Context, cfg *config.KommodityConfig,
 		return nil
 	}
 
-	// Set up ServiceAccount token authenticator using the in-memory signing key
+	// Set up ServiceAccount token authenticator using the persisted signing key
 	saAuthenticator, err := setupServiceAccountAuth(config, signingKey)
 	if err != nil {
 		return fmt.Errorf("failed to setup serviceaccount authenticator: %w", err)
@@ -234,16 +233,10 @@ func applyAuth(ctx context.Context, cfg *config.KommodityConfig,
 
 // setupServiceAccountAuth creates a ServiceAccount token authenticator using the provided signing key.
 // It validates that the ServiceAccount and Secret referenced in the token actually exist in Kommodity.
-// The signing key is generated in-memory and persisted to a Secret by a PostStartHook.
+// The public keys are looked up on every request, so a regenerated signing key takes effect immediately.
 func setupServiceAccountAuth(
-	config *genericapiserver.RecommendedConfig, signingKey *rsa.PrivateKey,
+	config *genericapiserver.RecommendedConfig, keysGetter serviceaccount.PublicKeysGetter,
 ) (authenticator.Token, error) {
-	// Create a static public keys getter for the authenticator
-	keysGetter, err := serviceaccount.StaticPublicKeysGetter([]any{&signingKey.PublicKey})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create static public keys getter: %w", err)
-	}
-
 	// Create a ServiceAccount token getter to validate SA and Secret exist in Kommodity
 	saGetter, err := newServiceAccountTokenGetter(config.LoopbackClientConfig)
 	if err != nil {

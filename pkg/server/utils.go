@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -13,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
-	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
 	admissionv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -35,14 +33,12 @@ import (
 	storageapiv1 "k8s.io/api/storage/v1"
 	apiextensionsinternal "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/apis/audit"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/apiserver/pkg/server/options"
-	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	apiregistration "k8s.io/kube-aggregator/pkg/apis/apiregistration"
 	apiregistrationv1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
 	coreapiv1 "k8s.io/kubernetes/pkg/apis/core/v1"
@@ -228,85 +224,6 @@ func convertRSAKeyToPEM(key *rsa.PrivateKey) []byte {
 		Type:  "RSA PRIVATE KEY",
 		Bytes: keyBytes,
 	})
-}
-
-// getOrCreateSigningKey retrieves the service account signing key from a secret,
-// or generates a new one if the secret doesn't exist.
-func getOrCreateSigningKey(ctx context.Context, client corev1client.CoreV1Interface) (*rsa.PrivateKey, error) {
-	secret, err := client.Secrets(config.KommodityNamespace).Get(ctx, signingKeySecretName, metav1.GetOptions{})
-	if err == nil {
-		// Secret exists, load the key
-		keyPEM, ok := secret.Data[reconciler.SigningKeyDataKey]
-		if !ok {
-			return nil, fmt.Errorf("%w: signing key secret exists but missing: %s",
-				ErrDataMissingFromSecret, reconciler.SigningKeyDataKey)
-		}
-
-		return convertPEMToRSAKey(keyPEM)
-	}
-
-	// Secret doesn't exist, generate a new key
-	key, err := generateRSAPrivateKey()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate signing key: %w", err)
-	}
-
-	err = persistSigningKey(ctx, client, key, false)
-	if err != nil {
-		return nil, fmt.Errorf("failed to persist signing key: %w", err)
-	}
-
-	return key, nil
-}
-
-func persistSigningKey(
-	ctx context.Context,
-	client corev1client.CoreV1Interface,
-	key *rsa.PrivateKey,
-	updateIfExists bool,
-) error {
-	keyPEM := convertRSAKeyToPEM(key)
-
-	secret := &corev1.Secret{
-		Name:      signingKeySecretName,
-		Namespace: config.KommodityNamespace,
-		Labels: map[string]string{
-			"cluster.x-k8s.io/watch-filter": reconciler.SigningKeyControllerName,
-		},
-		Data: map[string][]byte{
-			reconciler.SigningKeyDataKey: keyPEM,
-		},
-		Type: corev1.SecretTypeOpaque,
-	}
-
-	_, err := client.Secrets(config.KommodityNamespace).Create(ctx, secret, metav1.CreateOptions{})
-	if err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("failed to create signing key secret: %w", err)
-		}
-
-		if !updateIfExists {
-			return nil
-		}
-
-		// Secret was created between our Get and Create (race condition).
-		// Re-fetch to get the current ResourceVersion, then update with our key.
-		existingSecret, err := client.Secrets(config.KommodityNamespace).Get(
-			ctx, signingKeySecretName, metav1.GetOptions{})
-		if err != nil {
-			return fmt.Errorf("failed to get existing signing key secret: %w", err)
-		}
-
-		existingSecret.Data[reconciler.SigningKeyDataKey] = keyPEM
-
-		_, err = client.Secrets(config.KommodityNamespace).Update(
-			ctx, existingSecret, metav1.UpdateOptions{})
-		if err != nil {
-			return fmt.Errorf("failed to update signing key secret: %w", err)
-		}
-	}
-
-	return nil
 }
 
 func getSupportedGroupKindVersions() []schema.GroupVersion {
