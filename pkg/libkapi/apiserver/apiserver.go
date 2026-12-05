@@ -98,10 +98,12 @@ func SetupAPIServerConfig(addr string,
 // (the CRD server, the aggregator) that mirrors every field parent shares
 // with it. Both delegates need their own RecommendedConfig - each is a
 // distinct genericapiserver.Config - but all of them must agree on the
-// fields that make direct-mount serving and shared storage/auth work
+// fields that make direct-mount serving and shared storage/auth/admission work
 // (ExternalAddress in particular: see SetupAPIServerConfig's doc comment).
-// The caller sets whatever else is specific to its delegate (RESTOptionsGetter,
-// AdmissionControl, SkipOpenAPIInstallation, FeatureGate, ...).
+// AdmissionControl is shared so admission webhooks also run for custom
+// resources and APIServices, not just the standard groups. The caller sets
+// whatever else is specific to its delegate (RESTOptionsGetter,
+// SkipOpenAPIInstallation, FeatureGate, ...).
 func newDelegateConfig(
 	parent *genericapiserver.RecommendedConfig,
 	codecs serializer.CodecFactory,
@@ -117,6 +119,7 @@ func newDelegateConfig(
 	delegate.EquivalentResourceRegistry = parent.EquivalentResourceRegistry
 	delegate.AggregatedDiscoveryGroupManager = parent.AggregatedDiscoveryGroupManager
 	delegate.MergedResourceConfig = parent.MergedResourceConfig
+	delegate.AdmissionControl = parent.AdmissionControl
 	delegate.BuildHandlerChainFunc = genericapiserver.BuildHandlerChainWithStorageVersionPrecondition
 	delegate.SharedInformerFactory = parent.SharedInformerFactory
 
