@@ -1,5 +1,5 @@
 //nolint:testpackage // white-box tests exercise unexported webhook cert helpers
-package server
+package webhookcert
 
 import (
 	"bytes"
@@ -62,14 +62,14 @@ func TestGetOrCreateWebhookServingCertIsStable(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	ctx := context.Background()
 
-	cert1, key1, err := getOrCreateWebhookServingCert(ctx, client.CoreV1())
+	cert1, key1, err := GetOrCreateServingCert(ctx, client.CoreV1())
 	if err != nil {
-		t.Fatalf("first getOrCreateWebhookServingCert() returned error: %v", err)
+		t.Fatalf("first GetOrCreateServingCert() returned error: %v", err)
 	}
 
-	cert2, key2, err := getOrCreateWebhookServingCert(ctx, client.CoreV1())
+	cert2, key2, err := GetOrCreateServingCert(ctx, client.CoreV1())
 	if err != nil {
-		t.Fatalf("second getOrCreateWebhookServingCert() returned error: %v", err)
+		t.Fatalf("second GetOrCreateServingCert() returned error: %v", err)
 	}
 
 	if !bytes.Equal(cert1, cert2) {
