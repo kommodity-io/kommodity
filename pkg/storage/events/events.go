@@ -4,7 +4,6 @@ package events
 import (
 	"context"
 	"fmt"
-	"path"
 	"reflect"
 	"time"
 
@@ -79,9 +78,11 @@ func NewEventsREST(storageConfig storagebackend.Config, scheme runtime.Scheme) (
 		NewFunc:       func() runtime.Object { return &corev1.Event{} },
 		NewListFunc:   func() runtime.Object { return &corev1.EventList{} },
 		PredicateFunc: storage.PredicateFunc(GetAttrs),
-		KeyRootFunc:   func(_ context.Context) string { return "/" + eventResource },
-		KeyFunc: func(_ context.Context, name string) (string, error) {
-			return path.Join("/"+eventResource, name), nil
+		KeyRootFunc: func(ctx context.Context) string {
+			return genericregistry.NamespaceKeyRootFunc(ctx, "/"+eventResource)
+		},
+		KeyFunc: func(ctx context.Context, name string) (string, error) {
+			return genericregistry.NamespaceKeyFunc(ctx, "/"+eventResource, name)
 		},
 		ObjectNameFunc: ObjectNameFunc,
 		CreateStrategy: eventStrategy,

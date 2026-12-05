@@ -72,6 +72,18 @@ func main() {
 		<-kineReadyChan
 		logger.Info("Kine server started successfully")
 
+		// Must finish before the API server serves, so it never reads a
+		// namespaced object under the old, namespace-less storage key.
+		err := kine.MigrateNamespacedKeys(ctx, cfg)
+		if err != nil {
+			logger.Error("Failed to migrate storage keys", zap.Error(err))
+
+			// Ensure that the server is shut down gracefully when an error occurs.
+			signals <- syscall.SIGTERM
+
+			return
+		}
+
 		server, err := combinedserver.New(combinedserver.ServerConfig{
 			Port:          cfg.ServerPort,
 			APIServerPort: cfg.APIServerPort,
