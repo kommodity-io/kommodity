@@ -263,7 +263,8 @@ func buildServer(cfg config, addr string, handle *storage.Handle,
 	// Admission needs the final authorizer and loopback identity, and must
 	// be set before buildDelegationChain copies it into the CRD server and
 	// aggregator configs.
-	err = apiserver.ApplyAdmission(genericServerConfig, apiserver.DefaultAdmissionPlugins())
+	err = apiserver.ApplyAdmission(genericServerConfig,
+		append(apiserver.DefaultAdmissionPlugins(), cfg.admissionPlugins...))
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure admission: %w", err)
 	}

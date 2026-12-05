@@ -258,6 +258,7 @@ auth-specific alike — pass any combination, in any order.
 | `WithController(c Controller)`                   | Registers a `Controller` against the server's own privileged loopback identity. See [Controllers](#controllers). Repeatable.                                                                          |
 | `WithLeaderElection(cfg LeaderElectionConfig)`   | Enables manager-wide leader election via a `coordination.k8s.io` `Lease`. See [Controllers](#controllers).                                                                                             |
 | `WithWebhookServer(cfg WebhookConfig)`           | Enables the manager's webhook server, on its own port. See [Controllers](#controllers).                                                                                                                |
+| `WithAdmissionPlugins(plugins ...string)`        | Enables extra upstream admission plugins on top of the always-on webhook plugins. Only `AdmissionPluginNamespaceLifecycle` is supported. See [Admission webhooks](#admission-webhooks). Repeatable.   |
 | `WithPostStartHook(fn PostStartHookFunc)`        | Registers a function to run once the listener is bound, before the controller manager starts. See [Post-start and pre-shutdown hooks](#post-start-and-pre-shutdown-hooks). Repeatable.                |
 | `WithPreShutdownHook(fn PreShutdownHookFunc)`    | Registers a function to run once during `Shutdown`, before the listener closes. See [Post-start and pre-shutdown hooks](#post-start-and-pre-shutdown-hooks). Repeatable.                               |
 
@@ -463,6 +464,21 @@ reference fails every call with `ErrServiceResolutionUnsupported`.
 served, because their admission plugin isn't run — storing policies that are
 never enforced would be worse than rejecting them.
 
+No other admission plugin runs by default. `WithAdmissionPlugins` opts into
+more of upstream's; today that's only `AdmissionPluginNamespaceLifecycle`,
+which matches kube-apiserver by rejecting writes into a namespace that
+doesn't exist (or is terminating) and refusing to delete `default`,
+`kube-system`, and `kube-public`. libkapi's own system writes always create
+their namespace first, so they're unaffected. Any other plugin name makes
+`New` return `ErrUnsupportedAdmissionPlugin`.
+
+```go
+server, err := libkapi.New(ctx,
+	libkapi.WithStorage("sqlite://local.db"),
+	libkapi.WithAdmissionPlugins(libkapi.AdmissionPluginNamespaceLifecycle),
+)
+```
+
 ### Post-start and pre-shutdown hooks
 
 `WithPostStartHook` and `WithPreShutdownHook` are a lighter-weight
@@ -625,3 +641,4 @@ was never called.
 | `ErrOIDCClientIDRequired`        | `WithOIDC` is called with an empty `ClientID`.                                                                    |
 | `ErrAdminGroupRequired`          | `WithAdminAuthorizer` or `WithRBACAuthorizer` is called with an `AdminGroups` that contains no non-empty group after splitting on commas. |
 | `ErrLeaderElectionIDRequired`    | `WithLeaderElection` is called with an empty `ID`.                                                                |
+| `ErrUnsupportedAdmissionPlugin`  | `WithAdmissionPlugins` is passed a plugin other than the `AdmissionPlugin*` constants.                            |
