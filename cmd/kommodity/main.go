@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/kine"
 	"github.com/kommodity-io/kommodity/pkg/kms"
+	"github.com/kommodity-io/kommodity/pkg/libkapicore"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	metadataserver "github.com/kommodity-io/kommodity/pkg/metadata"
 	k8sserver "github.com/kommodity-io/kommodity/pkg/server"
@@ -84,19 +86,9 @@ func main() {
 			return
 		}
 
-		server, err := combinedserver.New(combinedserver.ServerConfig{
-			Port:          cfg.ServerPort,
-			APIServerPort: cfg.APIServerPort,
-			HTTPFactories: []combinedserver.HTTPMuxFactory{
-				uiserver.NewHTTPMuxFactory(rootCtx, cfg),
-				attestationserver.NewHTTPMuxFactory(cfg),
-				metadataserver.NewHTTPMuxFactory(cfg),
-				k8sserver.NewHTTPMuxFactory(rootCtx, cfg),
-			},
-			GRPCFactory: kms.NewGRPCServerFactory(cfg),
-		})
+		server, err := newAPIServer(rootCtx, cfg)
 		if err != nil {
-			logger.Error("Failed to create combined server", zap.Error(err))
+			logger.Error("Failed to create API server", zap.Error(err))
 
 			// Ensure that the server is shut down gracefully when an error occurs.
 			signals <- syscall.SIGTERM
@@ -108,7 +100,7 @@ func main() {
 
 		err = server.ListenAndServe(ctx)
 		if err != nil {
-			logger.Error("Failed to run combined server", zap.Error(err))
+			logger.Error("Failed to run API server", zap.Error(err))
 
 			// Ensure that the server is shut down gracefully when an error occurs.
 			signals <- syscall.SIGTERM
@@ -130,4 +122,42 @@ func main() {
 			logger.Error("Failed to shutdown", zap.Error(err))
 		}
 	}
+}
+
+// apiServer is what main needs from either API server core.
+type apiServer interface {
+	ListenAndServe(ctx context.Context) error
+	Shutdown(ctx context.Context) error
+}
+
+// newAPIServer builds the API server on pkg/libkapi if
+// KOMMODITY_EXPERIMENTAL_LIBKAPI_CORE is set, and on pkg/server otherwise.
+func newAPIServer(ctx context.Context, cfg *config.KommodityConfig) (apiServer, error) {
+	if cfg.ExperimentalLibkapiCore {
+		logging.FromContext(ctx).Warn("Running the experimental libkapi API server core")
+
+		server, err := libkapicore.New(ctx, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create libkapi API server: %w", err)
+		}
+
+		return server, nil
+	}
+
+	server, err := combinedserver.New(combinedserver.ServerConfig{
+		Port:          cfg.ServerPort,
+		APIServerPort: cfg.APIServerPort,
+		HTTPFactories: []combinedserver.HTTPMuxFactory{
+			uiserver.NewHTTPMuxFactory(ctx, cfg),
+			attestationserver.NewHTTPMuxFactory(cfg),
+			metadataserver.NewHTTPMuxFactory(cfg),
+			k8sserver.NewHTTPMuxFactory(ctx, cfg),
+		},
+		GRPCFactory: kms.NewGRPCServerFactory(cfg),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create combined server: %w", err)
+	}
+
+	return server, nil
 }
