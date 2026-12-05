@@ -22,6 +22,8 @@ import (
 	"k8s.io/kubernetes/pkg/api/legacyscheme"
 	// Registers apps/v1 types (Deployment, StatefulSet, ...) into legacyscheme.Scheme.
 	_ "k8s.io/kubernetes/pkg/apis/apps/install"
+	// Registers authorization.k8s.io/v1 types (SelfSubjectAccessReview, ...) into legacyscheme.Scheme.
+	_ "k8s.io/kubernetes/pkg/apis/authorization/install"
 	// Registers batch/v1 types (Job, CronJob) into legacyscheme.Scheme.
 	_ "k8s.io/kubernetes/pkg/apis/batch/install"
 	// Registers coordination.k8s.io/v1 types (Lease) into legacyscheme.Scheme.
