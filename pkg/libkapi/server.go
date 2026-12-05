@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -81,6 +82,10 @@ type Server struct {
 	// respectively - see their own docs.
 	postStartHooks   []PostStartHookFunc
 	preShutdownHooks []PreShutdownHookFunc
+
+	// postStartHooksDone backs the /readyz check registered in buildServer;
+	// ListenAndServe sets it once every postStartHooks entry has returned.
+	postStartHooksDone *atomic.Bool
 
 	// webhookCfg is cfg.webhook, retained so ListenAndServe's syncWebhookCert
 	// step (needs a live client, unavailable at New()-time) knows the
@@ -258,19 +263,9 @@ func buildServer(cfg config, addr string, handle *storage.Handle,
 		return nil, err
 	}
 
-	apiserver.DisableUnservedResources(genericServerConfig.MergedResourceConfig, groups)
-
-	if cfg.audit != nil {
-		apiserver.ApplyAudit(genericServerConfig, cfg.audit.evaluator, cfg.audit.writer)
-	}
-
-	// Admission needs the final authorizer and loopback identity, and must
-	// be set before buildDelegationChain copies it into the CRD server and
-	// aggregator configs.
-	err = apiserver.ApplyAdmission(genericServerConfig,
-		append(apiserver.DefaultAdmissionPlugins(), cfg.admissionPlugins...))
+	err = configureRequestHandling(cfg, genericServerConfig, groups)
 	if err != nil {
-		return nil, fmt.Errorf("failed to configure admission: %w", err)
+		return nil, err
 	}
 
 	// buildManager uses the exact same scheme and loopback identity as the
@@ -286,7 +281,39 @@ func buildServer(cfg config, addr string, handle *storage.Handle,
 		return nil, err
 	}
 
-	return newServer(cfg, addr, handle, logger, mgr, genericServerConfig, aggregator, grpcServer, handler), nil
+	postStartHooksDone, err := addPostStartHooksReadyzCheck(aggregator)
+	if err != nil {
+		return nil, err
+	}
+
+	server := newServer(cfg, addr, handle, logger, mgr, genericServerConfig, aggregator, grpcServer, handler)
+	server.postStartHooksDone = postStartHooksDone
+
+	return server, nil
+}
+
+// configureRequestHandling narrows the served resources and sets up audit
+// and admission on genericServerConfig. It needs the final authorizer and
+// loopback identity, and must run before buildDelegationChain copies these
+// settings into the CRD server and aggregator configs.
+func configureRequestHandling(
+	cfg config,
+	genericServerConfig *genericapiserver.RecommendedConfig,
+	groups []apiserver.StandardAPIGroup,
+) error {
+	apiserver.DisableUnservedResources(genericServerConfig.MergedResourceConfig, groups)
+
+	if cfg.audit != nil {
+		apiserver.ApplyAudit(genericServerConfig, cfg.audit.evaluator, cfg.audit.writer)
+	}
+
+	err := apiserver.ApplyAdmission(genericServerConfig,
+		append(apiserver.DefaultAdmissionPlugins(), cfg.admissionPlugins...))
+	if err != nil {
+		return fmt.Errorf("failed to configure admission: %w", err)
+	}
+
+	return nil
 }
 
 // newServer assembles the built Server from buildServer's own resolved
@@ -1096,7 +1123,8 @@ func (s *Server) startManager() {
 // PostStartHook mechanism, which runs all of its hooks concurrently, in
 // unspecified order, and calls klog.Fatal on error (see PostStartHookFunc's
 // doc). A failing hook here returns an ordinary error instead, so
-// ListenAndServe can fail startup without crashing the process.
+// ListenAndServe can fail startup without crashing the process. /readyz
+// reports ready only once every hook has returned successfully.
 func (s *Server) runPostStartHooks(ctx context.Context) error {
 	for i, hook := range s.postStartHooks {
 		err := hook(ctx, restclient.CopyConfig(s.loopbackConfig))
@@ -1104,6 +1132,8 @@ func (s *Server) runPostStartHooks(ctx context.Context) error {
 			return fmt.Errorf("post-start hook %d failed: %w", i, err)
 		}
 	}
+
+	s.postStartHooksDone.Store(true)
 
 	return nil
 }

@@ -522,6 +522,10 @@ type PreShutdownHookFunc func(ctx context.Context, loopbackConfig *rest.Config) 
   controller manager (if any) starts. A hook's error fails `ListenAndServe`
   with an ordinary Go error — unlike a failing `k8s.io/apiserver`-native
   post-start hook, which calls `klog.Fatal` and kills the process.
+  `/readyz` reports not ready (via its `libkapi-post-start-hooks` check)
+  until every hook has returned, so readiness probes don't route traffic to
+  a server whose hooks are still, e.g., installing CRDs. `/healthz` and
+  `/livez` don't wait for hooks.
 - `WithPreShutdownHook` registrations run once, synchronously, in
   registration order, during `Shutdown` — after the controller manager (if
   any) has stopped, but before the listener closes, so a hook still has a
