@@ -4,7 +4,6 @@ package configmaps
 import (
 	"context"
 	"fmt"
-	"path"
 	"reflect"
 
 	corev1 "k8s.io/api/core/v1"
@@ -65,9 +64,11 @@ func NewConfigMapsREST(storageConfig storagebackend.Config, scheme runtime.Schem
 		NewFunc:       func() runtime.Object { return &corev1.ConfigMap{} },
 		NewListFunc:   func() runtime.Object { return &corev1.ConfigMapList{} },
 		PredicateFunc: storage.PredicateFunc(GetAttrs),
-		KeyRootFunc:   func(_ context.Context) string { return "/" + configMapResource },
-		KeyFunc: func(_ context.Context, name string) (string, error) {
-			return path.Join("/"+configMapResource, name), nil
+		KeyRootFunc: func(ctx context.Context) string {
+			return genericregistry.NamespaceKeyRootFunc(ctx, "/"+configMapResource)
+		},
+		KeyFunc: func(ctx context.Context, name string) (string, error) {
+			return genericregistry.NamespaceKeyFunc(ctx, "/"+configMapResource, name)
 		},
 		ObjectNameFunc: ObjectNameFunc,
 		CreateStrategy: configMapStrategy,

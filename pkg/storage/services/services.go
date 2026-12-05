@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"path"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -64,9 +63,11 @@ func NewServicesREST(storageConfig storagebackend.Config, scheme runtime.Scheme)
 		NewFunc:       func() runtime.Object { return &corev1.Service{} },
 		NewListFunc:   func() runtime.Object { return &corev1.ServiceList{} },
 		PredicateFunc: storage.PredicateFunc(GetAttrs),
-		KeyRootFunc:   func(_ context.Context) string { return "/" + serviceResource },
-		KeyFunc: func(_ context.Context, name string) (string, error) {
-			return path.Join("/"+serviceResource, name), nil
+		KeyRootFunc: func(ctx context.Context) string {
+			return genericregistry.NamespaceKeyRootFunc(ctx, "/"+serviceResource)
+		},
+		KeyFunc: func(ctx context.Context, name string) (string, error) {
+			return genericregistry.NamespaceKeyFunc(ctx, "/"+serviceResource, name)
 		},
 		ObjectNameFunc: ObjectNameFunc,
 		CreateStrategy: serviceStrategy,
