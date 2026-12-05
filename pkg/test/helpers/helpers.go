@@ -2,6 +2,7 @@
 package helpers
 
 import (
+	"strconv"
 	"context"
 	"fmt"
 	"io"
@@ -122,18 +123,24 @@ func startPostgresContainer(ctx context.Context, networkName string) (tc.Contain
 }
 
 func startKommodityContainer(ctx context.Context, networkName string) (tc.Container, *rest.Config, error) {
+	env := map[string]string{
+		"KOMMODITY_DB_URI": "postgres://kommodity:kommodity@postgres:" +
+			postgresDefaultPort + "/kommodity?sslmode=disable",
+		"KOMMODITY_INSECURE_DISABLE_AUTHENTICATION": "true",
+		"KOMMODITY_INFRASTRUCTURE_PROVIDERS":        "kubevirt,scaleway,byot,hetzner",
+		"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
+	}
+
+	if ExperimentalLibkapiCore() {
+		env[EnvExperimentalLibkapiCore] = strconv.FormatBool(true)
+	}
+
 	kommodity, err := tc.GenericContainer(ctx, tc.GenericContainerRequest{
 		Image:        "kommodity:latest",
 		Networks:     []string{networkName},
 		ExposedPorts: []string{"5000/tcp"},
 		ExtraHosts:   []string{"host.docker.internal:host-gateway"},
-		Env: map[string]string{
-			"KOMMODITY_DB_URI": "postgres://kommodity:kommodity@postgres:" +
-				postgresDefaultPort + "/kommodity?sslmode=disable",
-			"KOMMODITY_INSECURE_DISABLE_AUTHENTICATION": "true",
-			"KOMMODITY_INFRASTRUCTURE_PROVIDERS":        "kubevirt,scaleway,byot,hetzner",
-			"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
-		},
+		Env:          env,
 		WaitingFor: wait.ForHTTP("/readyz").WithPort("5000/tcp").WithStartupTimeout(startupTimeout),
 		Started:    true,
 	})
