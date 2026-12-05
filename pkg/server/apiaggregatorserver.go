@@ -40,7 +40,7 @@ import (
 )
 
 const (
-	retryInterval   = 30 * time.Second
+	retryInterval = 30 * time.Second
 )
 
 //nolint:funlen,cyclop
@@ -297,12 +297,12 @@ func startControllerManagersHook(cfg *config.KommodityConfig,
 		}
 
 		ctlMgr, err := controller.NewAggregatedControllerManager(ctx, controller.AggregatedControllerManagerDeps{
-			KommodityConfig:     cfg,
-			RestConfig:          genericServerConfig.LoopbackClientConfig,
-			Scheme:              scheme,
-			SigningKeyDeps:      signingKeyDeps,
-			WebhookCertPEM:      webhookCert,
-			WebhookKeyPEM:       webhookKey,
+			KommodityConfig: cfg,
+			RestConfig:      genericServerConfig.LoopbackClientConfig,
+			Scheme:          scheme,
+			SigningKeyDeps:  signingKeyDeps,
+			WebhookCertPEM:  webhookCert,
+			WebhookKeyPEM:   webhookKey,
 		})
 		if err != nil {
 			return fmt.Errorf("failed to create controller manager: %w", err)
