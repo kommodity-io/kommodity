@@ -149,7 +149,7 @@ func TestParityCoreV1ServiceAccountCRUD(t *testing.T) {
 
 func TestParityCoreV1ServiceCRUD(t *testing.T) {
 	t.Parallel()
-	skipUnservedOnLibkapi(t)
+	skipUnlessLegacyAPIServer(t)
 
 	client, err := kubernetes.NewForConfig(env.KommodityCfg)
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestParityCoreV1ServiceCRUD(t *testing.T) {
 //nolint:staticcheck // corev1.Endpoints is deprecated upstream; still served by pkg/server today.
 func TestParityCoreV1EndpointsCRUD(t *testing.T) {
 	t.Parallel()
-	skipUnservedOnLibkapi(t)
+	skipUnlessLegacyAPIServer(t)
 
 	client, err := kubernetes.NewForConfig(env.KommodityCfg)
 	require.NoError(t, err)
@@ -495,13 +495,14 @@ func TestParityProviderClusterLifecycle(t *testing.T) {
 	}, parityControllerTimeout, parityPollInterval, "the CAPI controller never finished deleting the Cluster")
 }
 
-// skipUnservedOnLibkapi skips tests for resources the libkapi core
-// deliberately doesn't serve: Kommodity needs no Services or Endpoints of its
-// own (see the PRD's Phase 1 findings).
-func skipUnservedOnLibkapi(t *testing.T) {
+// skipUnlessLegacyAPIServer skips tests for resources only the deprecated
+// pkg/server core serves: Kommodity needs no Services or Endpoints of its own,
+// so the libkapi core deliberately doesn't serve them (see the PRD's Phase 1
+// findings).
+func skipUnlessLegacyAPIServer(t *testing.T) {
 	t.Helper()
 
-	if helpers.ExperimentalLibkapiCore() {
-		t.Skip("the libkapi core serves no Services or Endpoints")
+	if !helpers.LegacyAPIServer() {
+		t.Skip("only the legacy API server core serves Services and Endpoints")
 	}
 }

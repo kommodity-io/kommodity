@@ -35,7 +35,7 @@ const (
 	envInfrastructureProviders            = "KOMMODITY_INFRASTRUCTURE_PROVIDERS"
 	envAuditPolicyFilePath                = "KOMMODITY_AUDIT_POLICY_FILE_PATH"
 	envAuditEnabled                       = "KOMMODITY_AUDIT_ENABLED"
-	envExperimentalLibkapiCore            = "KOMMODITY_EXPERIMENTAL_LIBKAPI_CORE"
+	envLegacyAPIServer                    = "KOMMODITY_LEGACY_API_SERVER"
 	envGarbageCollectorEnabled            = "KOMMODITY_GARBAGE_COLLECTOR_ENABLED"
 	envGarbageCollectorWorkers            = "KOMMODITY_GARBAGE_COLLECTOR_WORKERS"
 	envGarbageCollectorSyncPeriod         = "KOMMODITY_GARBAGE_COLLECTOR_SYNC_PERIOD"
@@ -72,7 +72,7 @@ const (
 	defaultGarbageCollectorInitialSyncTimeout = 60 * time.Second
 	defaultAzureDefaultCredentialSecret       = ""
 	defaultAuditEnabled                       = false
-	defaultExperimentalLibkapiCore            = false
+	defaultLegacyAPIServer                    = false
 	// defaultAzureARMDeletionGracePeriod bounds how long the embedded ARM
 	// reconciler waits for Azure to actually delete a managed resource before it
 	// releases its finalizer. This prevents a single un-deletable resource from
@@ -102,8 +102,8 @@ type KommodityConfig struct {
 	AuditPolicyFilePath    string
 	AuditEnabled           bool
 	DevelopmentMode        bool
-	// ExperimentalLibkapiCore runs the API server on pkg/libkapi instead of pkg/server.
-	ExperimentalLibkapiCore bool
+	// LegacyAPIServer runs the deprecated pkg/server API server core instead of pkg/libkapicore.
+	LegacyAPIServer         bool
 	InfrastructureProviders []Provider
 	AzureConfig             *AzureConfig
 }
@@ -218,7 +218,7 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		TalosProxyConfig:        talosProxyConfig,
 		GarbageCollectorConfig:  garbageCollectorConfig,
 		DevelopmentMode:         developmentMode,
-		ExperimentalLibkapiCore: getExperimentalLibkapiCore(ctx),
+		LegacyAPIServer:         getLegacyAPIServer(ctx),
 		InfrastructureProviders: infrastructureProviders,
 		AzureConfig:             azureConfig,
 	}, nil
@@ -844,28 +844,29 @@ func getGarbageCollectorInitialSyncTimeout(ctx context.Context) time.Duration {
 	return duration
 }
 
-// getExperimentalLibkapiCore reports whether to run the API server on pkg/libkapi
-// instead of pkg/server. Experimental: see docs/prds/0001-migrate-core-to-libkapi.md.
-func getExperimentalLibkapiCore(ctx context.Context) bool {
+// getLegacyAPIServer reports whether to run the deprecated pkg/server API server
+// core instead of the default libkapi core. It is removed in the next release:
+// see docs/prds/0001-migrate-core-to-libkapi.md.
+func getLegacyAPIServer(ctx context.Context) bool {
 	logger := logging.FromContext(ctx)
 
-	enabled := os.Getenv(envExperimentalLibkapiCore)
+	enabled := os.Getenv(envLegacyAPIServer)
 	if enabled == "" {
 		logger.Info(configurationNotSpecified,
-			zap.String("envVar", envExperimentalLibkapiCore),
-			zap.Bool("default", defaultExperimentalLibkapiCore))
+			zap.String("envVar", envLegacyAPIServer),
+			zap.Bool("default", defaultLegacyAPIServer))
 
-		return defaultExperimentalLibkapiCore
+		return defaultLegacyAPIServer
 	}
 
 	enabledBool, err := strconv.ParseBool(enabled)
 	if err != nil {
-		logger.Info("failed to convert experimental libkapi core to boolean",
-			zap.String("envVar", envExperimentalLibkapiCore),
+		logger.Info("failed to convert legacy API server to boolean",
+			zap.String("envVar", envLegacyAPIServer),
 			zap.String("value", enabled),
-			zap.Bool("default", defaultExperimentalLibkapiCore))
+			zap.Bool("default", defaultLegacyAPIServer))
 
-		return defaultExperimentalLibkapiCore
+		return defaultLegacyAPIServer
 	}
 
 	return enabledBool

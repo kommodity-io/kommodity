@@ -141,12 +141,12 @@ delete-kind-management-cluster:
 	kind delete cluster --name kind-management
 
 .PHONY: run-parity-integration-test
-run-parity-integration-test: ## Runs API parity/contract tests against the running Kommodity container (requires Docker)
+run-parity-integration-test: ## Runs API parity/contract tests against the Kommodity container (requires Docker)
 	cd pkg/test && go test -run 'TestParity' -v -timeout 10m
 
-.PHONY: run-parity-integration-test-libkapi
-run-parity-integration-test-libkapi: ## Runs API parity/contract tests against the experimental libkapi core (requires Docker)
-	cd pkg/test && KOMMODITY_EXPERIMENTAL_LIBKAPI_CORE=true go test -run 'TestParity|TestNamespacedObjectsAreIsolated|TestAPIIntegration' -v -timeout 10m
+.PHONY: run-parity-integration-test-legacy
+run-parity-integration-test-legacy: ## Runs API parity/contract tests against the deprecated legacy API server core (requires Docker)
+	cd pkg/test && KOMMODITY_LEGACY_API_SERVER=true go test -run 'TestParity|TestNamespacedObjectsAreIsolated|TestAPIIntegration' -v -timeout 10m
 
 .PHONY: run-scaleway-integration-test
 run-scaleway-integration-test: ## Runs Scaleway integration tests (requires Docker)

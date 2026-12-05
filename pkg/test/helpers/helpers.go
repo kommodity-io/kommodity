@@ -131,8 +131,8 @@ func startKommodityContainer(ctx context.Context, networkName string) (tc.Contai
 		"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
 	}
 
-	if ExperimentalLibkapiCore() {
-		env[EnvExperimentalLibkapiCore] = strconv.FormatBool(true)
+	if LegacyAPIServer() {
+		env[EnvLegacyAPIServer] = strconv.FormatBool(true)
 	}
 
 	kommodity, err := tc.GenericContainer(ctx, tc.GenericContainerRequest{
