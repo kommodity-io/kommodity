@@ -54,6 +54,11 @@ var (
 	// ErrUnsupportedAdmissionPlugin is returned when WithAdmissionPlugins is
 	// passed a plugin other than the AdmissionPlugin* constants.
 	ErrUnsupportedAdmissionPlugin = errors.New("unsupported admission plugin")
+	// ErrAuditWriterRequired is returned when WithAudit is called with a nil Writer.
+	ErrAuditWriterRequired = errors.New("audit writer is required when using WithAudit")
+	// ErrInvalidAuditPolicy is returned when WithAudit's Policy isn't a valid,
+	// non-empty audit.k8s.io/v1 Policy.
+	ErrInvalidAuditPolicy = errors.New("invalid audit policy")
 
 	// Garbage collector errors — see WithGarbageCollector.
 

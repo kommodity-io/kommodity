@@ -260,6 +260,10 @@ func buildServer(cfg config, addr string, handle *storage.Handle,
 
 	apiserver.DisableUnservedResources(genericServerConfig.MergedResourceConfig, groups)
 
+	if cfg.audit != nil {
+		apiserver.ApplyAudit(genericServerConfig, cfg.audit.evaluator, cfg.audit.writer)
+	}
+
 	// Admission needs the final authorizer and loopback identity, and must
 	// be set before buildDelegationChain copies it into the CRD server and
 	// aggregator configs.

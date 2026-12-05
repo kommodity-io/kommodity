@@ -259,6 +259,7 @@ auth-specific alike — pass any combination, in any order.
 | `WithLeaderElection(cfg LeaderElectionConfig)`   | Enables manager-wide leader election via a `coordination.k8s.io` `Lease`. See [Controllers](#controllers).                                                                                             |
 | `WithWebhookServer(cfg WebhookConfig)`           | Enables the manager's webhook server, on its own port. See [Controllers](#controllers).                                                                                                                |
 | `WithAdmissionPlugins(plugins ...string)`        | Enables extra upstream admission plugins on top of the always-on webhook plugins. Only `AdmissionPluginNamespaceLifecycle` is supported. See [Admission webhooks](#admission-webhooks). Repeatable.   |
+| `WithAudit(cfg AuditConfig)`                     | Writes an `audit.k8s.io/v1` `Event` per request, as selected by an audit policy, to an `io.Writer`. See [Audit logging](#audit-logging).                                                               |
 | `WithPostStartHook(fn PostStartHookFunc)`        | Registers a function to run once the listener is bound, before the controller manager starts. See [Post-start and pre-shutdown hooks](#post-start-and-pre-shutdown-hooks). Repeatable.                |
 | `WithPreShutdownHook(fn PreShutdownHookFunc)`    | Registers a function to run once during `Shutdown`, before the listener closes. See [Post-start and pre-shutdown hooks](#post-start-and-pre-shutdown-hooks). Repeatable.                               |
 
@@ -479,6 +480,30 @@ server, err := libkapi.New(ctx,
 )
 ```
 
+### Audit logging
+
+`WithAudit` writes one JSON-encoded `audit.k8s.io/v1` `Event` per line to
+`AuditConfig.Writer` for every request — to standard resources, custom
+resources, and aggregated APIs alike — that `AuditConfig.Policy`, a regular
+`audit.k8s.io/v1` `Policy` document, selects.
+
+```go
+server, err := libkapi.New(ctx,
+	libkapi.WithStorage("sqlite://local.db"),
+	libkapi.WithAudit(libkapi.AuditConfig{
+		Policy: policyYAML, // e.g. read from a file, or //go:embed'ed
+		Writer: os.Stdout,
+	}),
+)
+```
+
+Events are written synchronously on the request path, like
+kube-apiserver's default `blocking` audit log mode: a slow `Writer` slows
+down every audited request, so buffer it yourself if it isn't fast. The
+`Writer` is called concurrently and must be safe for that. An invalid or
+empty policy makes `New` return `ErrInvalidAuditPolicy`; a nil `Writer`,
+`ErrAuditWriterRequired`.
+
 ### Post-start and pre-shutdown hooks
 
 `WithPostStartHook` and `WithPreShutdownHook` are a lighter-weight
@@ -642,3 +667,5 @@ was never called.
 | `ErrAdminGroupRequired`          | `WithAdminAuthorizer` or `WithRBACAuthorizer` is called with an `AdminGroups` that contains no non-empty group after splitting on commas. |
 | `ErrLeaderElectionIDRequired`    | `WithLeaderElection` is called with an empty `ID`.                                                                |
 | `ErrUnsupportedAdmissionPlugin`  | `WithAdmissionPlugins` is passed a plugin other than the `AdmissionPlugin*` constants.                            |
+| `ErrAuditWriterRequired`         | `WithAudit` is called with a nil `Writer`.                                                                        |
+| `ErrInvalidAuditPolicy`          | `WithAudit`'s `Policy` isn't a valid, non-empty `audit.k8s.io/v1` `Policy`.                                       |
