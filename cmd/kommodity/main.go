@@ -130,12 +130,10 @@ type apiServer interface {
 	Shutdown(ctx context.Context) error
 }
 
-// newAPIServer builds the API server on pkg/libkapi if
-// KOMMODITY_EXPERIMENTAL_LIBKAPI_CORE is set, and on pkg/server otherwise.
+// newAPIServer builds the API server on pkg/libkapi, or on the deprecated
+// pkg/server if KOMMODITY_LEGACY_API_SERVER is set.
 func newAPIServer(ctx context.Context, cfg *config.KommodityConfig) (apiServer, error) {
-	if cfg.ExperimentalLibkapiCore {
-		logging.FromContext(ctx).Warn("Running the experimental libkapi API server core")
-
+	if !cfg.LegacyAPIServer {
 		server, err := libkapicore.New(ctx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create libkapi API server: %w", err)
@@ -143,6 +141,9 @@ func newAPIServer(ctx context.Context, cfg *config.KommodityConfig) (apiServer, 
 
 		return server, nil
 	}
+
+	logging.FromContext(ctx).Warn("Running the deprecated legacy API server core; " +
+		"KOMMODITY_LEGACY_API_SERVER is removed in the next release")
 
 	server, err := combinedserver.New(combinedserver.ServerConfig{
 		Port:          cfg.ServerPort,
