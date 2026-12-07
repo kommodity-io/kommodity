@@ -643,10 +643,13 @@ tests:
           pattern: "name: data"
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
-          pattern: 'volumeType: disk'
+          pattern: 'volumeType: "partition"'
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
-          pattern: 'system_disk == false && disk.size > 99u \* GB'
+          pattern: '!system_disk && disk.size > 99u \* GB'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'minSize: 100GB'
 
   - it: should emit UserVolumeConfig for controlplane additionalVolumes
     template: templates/talos/controlplane.yaml
@@ -741,6 +744,37 @@ tests:
       - matchRegex:
           path: spec.template.spec.strategicPatches[2]
           pattern: 'disk.size > 199u \* GB'
+
+  - it: should honor volumeType disk override with stable selector
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          volumeType: disk
+          diskSelector: "'/dev/disk/by-id/scsi-0SCW_sbs_volume-uuid' in disk.symlinks"
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'volumeType: "disk"'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "scsi-0SCW_sbs_volume-uuid"
+      - not: true
+        matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "minSize"
+
+  - it: should fail on invalid volumeType for additionalVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          volumeType: directory
+    asserts:
+      - failedTemplate:
+          errorMessage: 'additionalVolumes[].volumeType must be one of disk, partition, got "directory"'
 
   - it: should not emit UserVolumeConfig when additionalVolumes is unset
     template: templates/talos/configtemplate.yaml

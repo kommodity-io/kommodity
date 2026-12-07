@@ -11,6 +11,13 @@ Entries without a nameSuffix are skipped (no UserVolumeConfig generated).
 On Azure, nameSuffix is already required by the AzureMachineTemplate.
 On Scaleway, nameSuffix is optional — set it to get Talos-side provisioning.
 
+volumeType defaults to "partition": the volume is a GPT partition labeled
+u-<nameSuffix>, located by that label after creation, so the diskSelector
+is evaluated once at provisioning. "disk" takes over the whole device;
+Talos rejects class selectors there (e.g. anything using system_disk —
+"error evaluating disk locator: no such attribute(s): system_disk") and
+demands a stable per-device selector (WWN/serial/persistent path).
+
 An optional diskSelector field overrides the auto-generated size-based
 CEL selector. Use this when the default selector (size-based) is too
 imprecise (e.g., multiple data disks of similar size, or a local temp
@@ -30,21 +37,29 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
 {{- range $vol := $volumes }}
 {{- if $vol.nameSuffix }}
 {{- $name := $vol.nameSuffix -}}
+{{- $volumeType := default "partition" $vol.volumeType -}}
+{{- $validVolumeTypes := list "disk" "partition" -}}
+{{- if not (has $volumeType $validVolumeTypes) -}}
+{{- fail (printf "additionalVolumes[].volumeType must be one of %s, got %q" (join ", " $validVolumeTypes) $volumeType) -}}
+{{- end -}}
 {{- $selector := $vol.diskSelector -}}
 {{- if not $selector }}
 {{- if not $vol.size }}
 {{- fail "additionalVolumes[].size is required when diskSelector is not set (used to generate the disk selector CEL expression)" -}}
 {{- end }}
-{{- $selector = printf "system_disk == false && disk.size > %vu * GB" (sub $vol.size 1) -}}
+{{- $selector = printf "!system_disk && disk.size > %vu * GB" (sub $vol.size 1) -}}
 {{- end }}
 - |
   apiVersion: v1alpha1
   kind: UserVolumeConfig
   name: {{ $name }}
-  volumeType: disk
+  volumeType: {{ $volumeType | quote }}
   provisioning:
     diskSelector:
       match: {{ $selector | quote }}
+{{- if eq $volumeType "partition" }}
+    minSize: {{ $vol.size }}GB
+{{- end }}
 {{- if $kmsEndpoint }}
   encryption:
     provider: luks2

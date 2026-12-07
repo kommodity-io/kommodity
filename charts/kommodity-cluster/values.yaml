@@ -324,11 +324,16 @@ kommodity:
 
     #   # Optional: additional data disks. When nameSuffix is set, a Talos
     #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. Optional diskSelector overrides the
-    #   # auto-generated size-based CEL selector.
+    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition"
+    #   # (minSize = size); "disk" takes over the whole device and needs
+    #   # a stable per-device diskSelector (WWN/serial/persistent path) —
+    #   # Talos rejects class selectors like system_disk for disk volumes.
+    #   # Optional diskSelector overrides the auto-generated size-based
+    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB).
     #   additionalVolumes:
     #     - nameSuffix: data
     #       size: 100
+    #       # volumeType: partition  # optional — "disk" or "partition"
 
     # raidArrays:
     #   # Linux MD (software RAID) arrays. Emits RAIDArrayConfig
@@ -415,11 +420,16 @@ kommodity:
 
     #   # Optional: additional data disks. When nameSuffix is set, a Talos
     #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. Optional diskSelector overrides the
-    #   # auto-generated size-based CEL selector.
+    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition"
+    #   # (minSize = size); "disk" takes over the whole device and needs
+    #   # a stable per-device diskSelector (WWN/serial/persistent path) —
+    #   # Talos rejects class selectors like system_disk for disk volumes.
+    #   # Optional diskSelector overrides the auto-generated size-based
+    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB).
     #   additionalVolumes:
     #     - nameSuffix: data
     #       size: 100
+    #       # volumeType: partition  # optional — "disk" or "partition"
 
     #   # Instance-local disks (see kommodity.controlplane.instanceVolumes above)
     #   instanceVolumes:
