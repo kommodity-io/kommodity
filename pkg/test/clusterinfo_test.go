@@ -62,6 +62,28 @@ func TestClusterInfoDiscovery(t *testing.T) {
 	t.Fatalf("api group %s is not served", clusterInfoGroup)
 }
 
+// TestClusterInfoReaderRoleApplied asserts the reader ClusterRole lands
+// with the CRD; the binding needs KOMMODITY_CLUSTER_INFO_READERS configured.
+func TestClusterInfoReaderRoleApplied(t *testing.T) {
+	t.Parallel()
+
+	dyn, err := dynamic.NewForConfig(env.KommodityCfg)
+	require.NoError(t, err)
+
+	role, err := dyn.Resource(schema.GroupVersionResource{
+		Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles",
+	}).Get(context.Background(), "kommodity:clusterinfos-reader", metav1.GetOptions{})
+	require.NoError(t, err, "the reader ClusterRole must apply with the CRD")
+
+	rules, _, ruleErr := unstructured.NestedSlice(role.Object, "rules")
+	require.NoError(t, ruleErr)
+	require.Len(t, rules, 1, "one rule")
+
+	first, ok := rules[0].(map[string]any)
+	require.True(t, ok, "a rule is a map")
+	assert.Equal(t, []any{"get", "list", "watch"}, first["verbs"], "read-only verbs only")
+}
+
 // TestClusterInfoLifecycle mirrors a Cluster into a ClusterInfo and garbage
 // collects it with the Cluster.
 func TestClusterInfoLifecycle(t *testing.T) {

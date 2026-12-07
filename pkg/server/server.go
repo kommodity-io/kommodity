@@ -28,6 +28,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	auth "k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/apiserver/pkg/registry/rest"
@@ -108,7 +109,8 @@ func New(ctx context.Context, cfg *config.KommodityConfig) (*aggregatorapiserver
 
 	logger.Info("Installing authorization API group")
 
-	authorizationAPI := setupAuthorizationAPIGroupInfo(cfg, scheme, codecs)
+	authorizationAPI := setupAuthorizationAPIGroupInfo(
+		cfg, scheme, codecs, genericServerConfig.Authorization.Authorizer)
 
 	err = genericServer.InstallAPIGroup(authorizationAPI)
 	if err != nil {
@@ -268,9 +270,10 @@ func setupLegacyAPI(
 	return &coreAPIGroupInfo, nil
 }
 
-func setupAuthorizationAPIGroupInfo(cfg *config.KommodityConfig,
+func setupAuthorizationAPIGroupInfo(_ *config.KommodityConfig,
 	scheme *runtime.Scheme,
-	codecs serializer.CodecFactory) *genericapiserver.APIGroupInfo {
+	codecs serializer.CodecFactory,
+	authorizer auth.Authorizer) *genericapiserver.APIGroupInfo {
 	apiGroupInfo := genericapiserver.NewDefaultAPIGroupInfo(
 		authorizationapiv1.GroupName,
 		scheme,
@@ -279,7 +282,7 @@ func setupAuthorizationAPIGroupInfo(cfg *config.KommodityConfig,
 	)
 
 	apiGroupInfo.VersionedResourcesStorageMap["v1"] = map[string]rest.Storage{
-		"selfsubjectaccessreviews": NewSelfSubjectAccessReviewREST(cfg),
+		"selfsubjectaccessreviews": NewSelfSubjectAccessReviewREST(authorizer),
 	}
 
 	return &apiGroupInfo

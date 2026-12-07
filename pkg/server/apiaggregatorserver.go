@@ -245,6 +245,11 @@ func applyProviderResources(
 		return fmt.Errorf("failed to apply the ClusterInfo CRD: %w", err)
 	}
 
+	err = kommodityv1alpha1.ApplyClusterInfoRBAC(ctx, dynamicClient, cfg.AuthConfig.ClusterInfoReaders)
+	if err != nil {
+		return fmt.Errorf("failed to apply the ClusterInfo RBAC: %w", err)
+	}
+
 	return nil
 }
 

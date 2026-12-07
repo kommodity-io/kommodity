@@ -1,0 +1,8 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kommodity:clusterinfos-reader
+rules:
+  - apiGroups: ["k8s.kommodity.io"]
+    resources: ["clusterinfos"]
+    verbs: ["get", "list", "watch"]
