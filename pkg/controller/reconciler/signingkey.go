@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-logr/zapr"
@@ -33,13 +34,14 @@ const (
 	serviceAccountNameAnnotation = "kubernetes.io/service-account.name"
 	// clusterNameLabel is the label key for the cluster name.
 	clusterNameLabel = "cluster.x-k8s.io/cluster-name"
-	// managedByLabel is the label key for the managed-by annotation.
-	managedByLabel = "app.kubernetes.io/managed-by"
+	// serviceAccountUIDAnnotation is the annotation key for the service account UID. The
+	// TokensController sets it again when it populates the recreated token secret.
+	serviceAccountUIDAnnotation = "kubernetes.io/service-account.uid"
 )
 
 // SigningKeyReconciler reconciles the service account signing key secret.
 // When the signing key secret is deleted, it regenerates the key and
-// recreates all service account token secrets to use the new key.
+// recreates all service account token secrets, in all namespaces, to use the new key.
 type SigningKeyReconciler struct {
 	client.Client
 
@@ -104,7 +106,7 @@ func (r *SigningKeyReconciler) SetupWithManager(ctx context.Context,
 // Reconcile handles the deletion of the signing key secret.
 // When the signing key secret is deleted, it:
 // 1. Fetch signing key
-// 2. Finds all service account token secrets
+// 2. Finds all service account token secrets in all namespaces
 // 3. Deletes and recreates them to trigger token regeneration with the new key.
 //
 //nolint:funlen // Mostly long due to logging and error handling for each step of the process.
@@ -125,7 +127,8 @@ func (r *SigningKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	secretList := &corev1.SecretList{}
 
-	err = r.List(ctx, secretList, client.InNamespace("kube-system"))
+	// Tokens in every namespace were signed with the replaced key, so all of them must be rotated.
+	err = r.List(ctx, secretList)
 	if err != nil {
 		logger.Error("Failed to list secrets", zap.Error(err))
 
@@ -153,6 +156,7 @@ func (r *SigningKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 		logger.Info("Rotating service account token secret",
 			zap.String("secret", secret.Name),
+			zap.String("namespace", secret.Namespace),
 			zap.String("serviceAccount", saName))
 
 		err := r.rotateServiceAccountTokenSecret(ctx, secret)
@@ -175,34 +179,24 @@ func (r *SigningKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{}, nil
 }
 
-// extractSecretMetadata extracts the cluster name, labels, and annotations from the old secret.
-func extractSecretMetadata(oldSecret *corev1.Secret) (string, map[string]string, map[string]string, error) {
-	saName, exists := oldSecret.Annotations[serviceAccountNameAnnotation]
-	if !exists {
-		return "", nil, nil, fmt.Errorf("%w: secret: %s, annotation: %s",
-			ErrSecretMissingAnnotation, oldSecret.Name, serviceAccountNameAnnotation)
+// newRotatedSecret returns an empty service account token secret that replaces oldSecret. It keeps
+// the labels, annotations and owner references of oldSecret, so the replacement is still selected,
+// owned and garbage collected like the original, but drops the token data and the service account
+// UID annotation, which the TokensController populates again.
+func newRotatedSecret(oldSecret *corev1.Secret) *corev1.Secret {
+	labels := maps.Clone(oldSecret.Labels)
+
+	annotations := maps.Clone(oldSecret.Annotations)
+	delete(annotations, serviceAccountUIDAnnotation)
+
+	return &corev1.Secret{
+		Name:            oldSecret.Name,
+		Namespace:       oldSecret.Namespace,
+		Labels:          labels,
+		Annotations:     annotations,
+		OwnerReferences: slices.Clone(oldSecret.OwnerReferences),
+		Type:            corev1.SecretTypeServiceAccountToken,
 	}
-
-	clusterName, exists := oldSecret.Labels[clusterNameLabel]
-	if !exists {
-		return "", nil, nil, fmt.Errorf("%w: secret: %s, label: %s",
-			ErrSecretMissingLabel, oldSecret.Name, clusterNameLabel)
-	}
-
-	labels := map[string]string{clusterNameLabel: clusterName}
-	if managedBy, found := oldSecret.Labels[managedByLabel]; found {
-		labels[managedByLabel] = managedBy
-	}
-
-	annotations := map[string]string{serviceAccountNameAnnotation: saName}
-
-	for k, v := range oldSecret.Annotations {
-		if strings.HasPrefix(k, "meta.helm.sh") {
-			annotations[k] = v
-		}
-	}
-
-	return clusterName, labels, annotations, nil
 }
 
 // rotateServiceAccountTokenSecret deletes and recreates a service account token secret.
@@ -213,34 +207,32 @@ func (r *SigningKeyReconciler) rotateServiceAccountTokenSecret(
 ) error {
 	logger := logging.FromContext(ctx)
 
-	clusterName, labels, annotations, err := extractSecretMetadata(oldSecret)
+	newSecret := newRotatedSecret(oldSecret)
+
+	err := r.Delete(ctx, oldSecret)
 	if err != nil {
-		return fmt.Errorf("failed to extract metadata from old secret: %w", err)
+		return fmt.Errorf("failed to delete old secret %s/%s: %w", oldSecret.Namespace, oldSecret.Name, err)
 	}
 
-	err = r.Delete(ctx, oldSecret)
-	if err != nil {
-		return fmt.Errorf("failed to delete old secret %s: %w", oldSecret.Name, err)
-	}
-
-	logger.Info("Deleted old service account token secret", zap.String("secret", oldSecret.Name))
-
-	newSecret := &corev1.Secret{
-		Name:        oldSecret.Name,
-		Namespace:   oldSecret.Namespace,
-		Labels:      labels,
-		Annotations: annotations,
-		Type:        corev1.SecretTypeServiceAccountToken,
-	}
+	logger.Info("Deleted old service account token secret",
+		zap.String("secret", oldSecret.Name),
+		zap.String("namespace", oldSecret.Namespace))
 
 	err = r.Create(ctx, newSecret)
 	if err != nil {
-		return fmt.Errorf("failed to create new secret %s: %w", oldSecret.Name, err)
+		return fmt.Errorf("failed to create new secret %s/%s: %w", oldSecret.Namespace, oldSecret.Name, err)
 	}
 
 	logger.Info("Created new service account token secret",
 		zap.String("secret", newSecret.Name),
-		zap.String("serviceAccount", annotations[serviceAccountNameAnnotation]))
+		zap.String("namespace", newSecret.Namespace),
+		zap.String("serviceAccount", newSecret.Annotations[serviceAccountNameAnnotation]))
+
+	// Only token secrets of workload clusters have an autoscaler ConfigMap to notify.
+	clusterName, isClusterToken := oldSecret.Labels[clusterNameLabel]
+	if !isClusterToken {
+		return nil
+	}
 
 	err = r.updateAutoscalerConfigMap(ctx, clusterName, oldSecret.Namespace)
 	if err != nil {
