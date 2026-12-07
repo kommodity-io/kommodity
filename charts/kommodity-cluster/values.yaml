@@ -324,12 +324,16 @@ kommodity:
 
     #   # Optional: additional data disks. When nameSuffix is set, a Talos
     #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition"
-    #   # (minSize = size); "disk" takes over the whole device and needs
-    #   # a stable per-device diskSelector (WWN/serial/persistent path) —
-    #   # Talos rejects class selectors like system_disk for disk volumes.
+    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition":
+    #   # the partition is created filling the disk (grow: true), with
+    #   # minSize = size-1 to leave headroom for GPT overhead, and it
+    #   # follows later disk resizes. "disk" takes over the whole device
+    #   # and REQUIRES an explicit stable per-device diskSelector
+    #   # (WWN/serial/persistent path) — Talos rejects class selectors
+    #   # like system_disk for disk volumes.
     #   # Optional diskSelector overrides the auto-generated size-based
-    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB).
+    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB);
+    #   # partition entries always need size (drives minSize).
     #   additionalVolumes:
     #     - nameSuffix: data
     #       size: 100
@@ -420,12 +424,16 @@ kommodity:
 
     #   # Optional: additional data disks. When nameSuffix is set, a Talos
     #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition"
-    #   # (minSize = size); "disk" takes over the whole device and needs
-    #   # a stable per-device diskSelector (WWN/serial/persistent path) —
-    #   # Talos rejects class selectors like system_disk for disk volumes.
+    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition":
+    #   # the partition is created filling the disk (grow: true), with
+    #   # minSize = size-1 to leave headroom for GPT overhead, and it
+    #   # follows later disk resizes. "disk" takes over the whole device
+    #   # and REQUIRES an explicit stable per-device diskSelector
+    #   # (WWN/serial/persistent path) — Talos rejects class selectors
+    #   # like system_disk for disk volumes.
     #   # Optional diskSelector overrides the auto-generated size-based
-    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB).
+    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB);
+    #   # partition entries always need size (drives minSize).
     #   additionalVolumes:
     #     - nameSuffix: data
     #       size: 100

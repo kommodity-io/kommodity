@@ -13,15 +13,22 @@ On Scaleway, nameSuffix is optional — set it to get Talos-side provisioning.
 
 volumeType defaults to "partition": the volume is a GPT partition labeled
 u-<nameSuffix>, located by that label after creation, so the diskSelector
-is evaluated once at provisioning. "disk" takes over the whole device;
+is evaluated once at provisioning. "size" is required for partition (it
+sets minSize with headroom for GPT/MBR overhead: a size-100GB cloud disk
+cannot host a 100GB partition). Partition volumes are created at the full
+available size (maxSize unset means fill-disk) and grow: true re-expands
+the partition if the backing disk is later resized.
+
+volumeType "disk" takes over the whole device and requires an explicit
+diskSelector identifying that single device (WWN/serial/persistent path):
 Talos rejects class selectors there (e.g. anything using system_disk —
-"error evaluating disk locator: no such attribute(s): system_disk") and
-demands a stable per-device selector (WWN/serial/persistent path).
+"error evaluating disk locator: no such attribute(s): system_disk") and a
+wrong match after a reboot would move the volume to another device.
 
 An optional diskSelector field overrides the auto-generated size-based
-CEL selector. Use this when the default selector (size-based) is too
-imprecise (e.g., multiple data disks of similar size, or a local temp
-disk that matches the size threshold).
+CEL selector (!system_disk && disk.size > (size-1)u * GB). Use this when
+the default selector is too imprecise (e.g., multiple data disks of
+similar size, or a local temp disk that matches the size threshold).
 
 See:
   - UserVolumeConfig: https://docs.siderolabs.com/talos/v1.14/reference/configuration/block/uservolumeconfig
@@ -44,10 +51,18 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
 {{- end -}}
 {{- $selector := $vol.diskSelector -}}
 {{- if not $selector }}
+{{- if eq $volumeType "disk" }}
+{{- fail "additionalVolumes[].diskSelector is required for volumeType disk (Talos rejects class selectors like system_disk for disk volumes; use a stable per-device selector: WWN/serial/persistent path)" -}}
+{{- end }}
 {{- if not $vol.size }}
 {{- fail "additionalVolumes[].size is required when diskSelector is not set (used to generate the disk selector CEL expression)" -}}
 {{- end }}
 {{- $selector = printf "!system_disk && disk.size > %vu * GB" (sub $vol.size 1) -}}
+{{- end }}
+{{- if eq $volumeType "partition" }}
+{{- if not $vol.size }}
+{{- fail "additionalVolumes[].size is required for volumeType partition (used for minSize, with headroom for GPT/MBR overhead)" -}}
+{{- end }}
 {{- end }}
 - |
   apiVersion: v1alpha1
@@ -58,7 +73,8 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
     diskSelector:
       match: {{ $selector | quote }}
 {{- if eq $volumeType "partition" }}
-    minSize: {{ $vol.size }}GB
+    minSize: {{ sub $vol.size 1 }}GB
+    grow: true
 {{- end }}
 {{- if $kmsEndpoint }}
   encryption:
