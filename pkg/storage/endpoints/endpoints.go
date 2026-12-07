@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"path"
 
 	"github.com/kommodity-io/kommodity/pkg/storage"
 	corev1 "k8s.io/api/core/v1"
@@ -67,9 +66,11 @@ func NewEndpointsREST(storageConfig storagebackend.Config, scheme runtime.Scheme
 		NewFunc:       func() runtime.Object { return &corev1.Endpoints{} },
 		NewListFunc:   func() runtime.Object { return &corev1.EndpointsList{} },
 		PredicateFunc: storage.PredicateFunc(GetAttrs),
-		KeyRootFunc:   func(_ context.Context) string { return "/" + endpointResource },
-		KeyFunc: func(_ context.Context, name string) (string, error) {
-			return path.Join("/"+endpointResource, name), nil
+		KeyRootFunc: func(ctx context.Context) string {
+			return genericregistry.NamespaceKeyRootFunc(ctx, "/"+endpointResource)
+		},
+		KeyFunc: func(ctx context.Context, name string) (string, error) {
+			return genericregistry.NamespaceKeyFunc(ctx, "/"+endpointResource, name)
 		},
 		ObjectNameFunc: ObjectNameFunc,
 		CreateStrategy: endpointsStrategy,
