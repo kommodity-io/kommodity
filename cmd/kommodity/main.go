@@ -14,7 +14,6 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/kine"
 	"github.com/kommodity-io/kommodity/pkg/kms"
 	"github.com/kommodity-io/kommodity/pkg/logging"
-	inventoryserver "github.com/kommodity-io/kommodity/pkg/inventory"
 	metadataserver "github.com/kommodity-io/kommodity/pkg/metadata"
 	k8sserver "github.com/kommodity-io/kommodity/pkg/server"
 	uiserver "github.com/kommodity-io/kommodity/pkg/ui"
@@ -92,7 +91,6 @@ func main() {
 				uiserver.NewHTTPMuxFactory(rootCtx, cfg),
 				attestationserver.NewHTTPMuxFactory(cfg),
 				metadataserver.NewHTTPMuxFactory(cfg),
-				inventoryserver.NewHTTPMuxFactory(rootCtx, cfg),
 				k8sserver.NewHTTPMuxFactory(rootCtx, cfg),
 			},
 			GRPCFactory: kms.NewGRPCServerFactory(cfg),

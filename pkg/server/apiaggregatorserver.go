@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	kommodityv1alpha1 "github.com/kommodity-io/kommodity/pkg/apis/kommodity/v1alpha1"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
@@ -237,6 +238,13 @@ func applyProviderResources(
 		return fmt.Errorf("failed to apply all provider webhooks: %w", err)
 	}
 
+	// Kommodity's own ClusterInfo CRD rides the same hook: no conversion
+	// webhook, so it applies directly from the embedded manifest.
+	err = kommodityv1alpha1.ApplyCRD(ctx, dynamicClient)
+	if err != nil {
+		return fmt.Errorf("failed to apply the ClusterInfo CRD: %w", err)
+	}
+
 	return nil
 }
 
@@ -444,10 +452,18 @@ func waitForProviderCRDsAreEstablished(ctx context.Context,
 	providerCache *provider.Cache) error {
 	logger := logging.FromContext(ctx)
 
+	// The ClusterInfo CRD is applied by the same apply-crds hook, whose
+	// post-start hooks run concurrently with this one — the controller
+	// manager's ClusterInfo informer fails its initial sync unless the wait
+	// also covers k8s.kommodity.io.
+	clusterInfoGroupKinds := kommodityv1alpha1.ClusterInfoGroupKinds()
+
 	validator := validatingResources{
-		providerGroupResources: providerCache.GetProviderGroupResources(),
-		providerGroups:         slices.Collect(maps.Keys(providerCache.GetProviderGroupResources())),
+		providerGroupResources: maps.Clone(providerCache.GetProviderGroupResources()),
+		providerGroups:         nil,
 	}
+	maps.Copy(validator.providerGroupResources, clusterInfoGroupKinds)
+	validator.providerGroups = slices.Collect(maps.Keys(validator.providerGroupResources))
 
 	logger.Info("Waiting for CRD discovery", zap.Strings("apiGroups", validator.providerGroups))
 

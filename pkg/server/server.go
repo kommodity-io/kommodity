@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	kommodityv1alpha1 "github.com/kommodity-io/kommodity/pkg/apis/kommodity/v1alpha1"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/kine"
 	"github.com/kommodity-io/kommodity/pkg/logging"
@@ -158,6 +159,14 @@ func New(ctx context.Context, cfg *config.KommodityConfig) (*aggregatorapiserver
 	err = provider.AddAllProvidersToScheme(controllerScheme)
 	if err != nil {
 		return nil, fmt.Errorf("failed to add providers to controller scheme: %w", err)
+	}
+
+	// The ClusterInfo reconciler needs the k8s.kommodity.io types in the
+	// controller scheme; the API server needs nothing — apiextensions serves
+	// custom resources generically from the CRD registration.
+	err = kommodityv1alpha1.AddToScheme(controllerScheme)
+	if err != nil {
+		return nil, fmt.Errorf("failed to add kommodity api to controller scheme: %w", err)
 	}
 
 	//nolint:contextcheck // No need to pass context here as its not used in the function call
