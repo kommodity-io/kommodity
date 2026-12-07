@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/rsa"
 	"fmt"
 	"maps"
 	"slices"
@@ -37,7 +36,6 @@ import (
 	"k8s.io/kube-aggregator/pkg/controllers/autoregister"
 	controllersa "k8s.io/kubernetes/pkg/controller/serviceaccount"
 	"k8s.io/kubernetes/pkg/controlplane/controller/crdregistration"
-	"k8s.io/kubernetes/pkg/serviceaccount"
 )
 
 const (
@@ -90,7 +88,7 @@ func newAPIAggregatorServer(cfg *config.KommodityConfig,
 	codecs serializer.CodecFactory,
 	delegationTarget genericapiserver.DelegationTarget,
 	crds apiextensionsinformers.CustomResourceDefinitionInformer,
-	signingKey *rsa.PrivateKey) (*aggregatorapiserver.APIAggregator, error) {
+	signingKey *signingKeyProvider) (*aggregatorapiserver.APIAggregator, error) {
 	config, err := setupAPIAggregatorConfig(cfg, genericServerConfig, codecs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup API aggregator config: %w", err)
@@ -162,12 +160,10 @@ func newAPIAggregatorServer(cfg *config.KommodityConfig,
 		return nil, fmt.Errorf("failed to add post start hook for starting token controller: %w", err)
 	}
 
-	if signingKey != nil {
-		err = aggregatorServer.GenericAPIServer.AddPostStartHook(
-			"persist-signing-key", persistSigningKeyHook(genericServerConfig, signingKey))
-		if err != nil {
-			return nil, fmt.Errorf("failed to add post start hook for persisting signing key: %w", err)
-		}
+	err = aggregatorServer.GenericAPIServer.AddPostStartHook(
+		"ensure-signing-key", ensureSigningKeyHook(genericServerConfig, signingKey))
+	if err != nil {
+		return nil, fmt.Errorf("failed to add post start hook for ensuring signing key: %w", err)
 	}
 
 	return aggregatorServer, nil
@@ -375,9 +371,17 @@ func startControllerManagersHook(cfg *config.KommodityConfig,
 	}
 }
 
-//nolint:lll // Not possible to shorten the signature
-func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedConfig, signingKey *rsa.PrivateKey) genericapiserver.PostStartHookFunc {
+func startTokenControllerHook(
+	genericServerConfig *genericapiserver.RecommendedConfig,
+	signingKey *signingKeyProvider,
+) genericapiserver.PostStartHookFunc {
 	return func(ctx genericapiserver.PostStartHookContext) error {
+		// Tokens must only be signed with the persisted key shared by all replicas.
+		err := signingKey.waitForKey(ctx)
+		if err != nil {
+			return err
+		}
+
 		kubeClient, err := kubernetes.NewForConfig(genericServerConfig.LoopbackClientConfig)
 		if err != nil {
 			return fmt.Errorf("failed to create kubernetes client for tokens controller: %w", err)
@@ -389,11 +393,6 @@ func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedC
 			return fmt.Errorf("failed to get serving cert from files: %w", err)
 		}
 
-		tokenGenerator, err := serviceaccount.JWTTokenGenerator(serviceaccount.LegacyIssuer, signingKey)
-		if err != nil {
-			return fmt.Errorf("failed to build token generator: %w", err)
-		}
-
 		tokenController, err := controllersa.NewTokensController(
 			genericServerConfig.SharedInformerFactory.Core().V1().ServiceAccounts(),
 			genericServerConfig.SharedInformerFactory.Core().V1().Secrets(),
@@ -401,7 +400,7 @@ func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedC
 			controllersa.TokensControllerOptions{
 				ServiceAccountResync: retryInterval,
 				SecretResync:         retryInterval,
-				TokenGenerator:       tokenGenerator,
+				TokenGenerator:       signingKey,
 				RootCA:               cert,
 			})
 		if err != nil {
@@ -421,30 +420,22 @@ func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedC
 	}
 }
 
-// persistSigningKeyHook persists the in-memory signing key to a Kubernetes Secret.
+// ensureSigningKeyHook loads the persisted signing key, creating it only if none exists yet,
+// and primes the signing key provider with it. An existing key is never overwritten, so
+// restarts and additional replicas keep using the key that signed the existing tokens.
 // This runs after the server is listening, so the loopback client can connect.
-func persistSigningKeyHook(
+func ensureSigningKeyHook(
 	genericServerConfig *genericapiserver.RecommendedConfig,
-	signingKey *rsa.PrivateKey,
+	signingKey *signingKeyProvider,
 ) genericapiserver.PostStartHookFunc {
 	return func(ctx genericapiserver.PostStartHookContext) error {
 		kubeClient, err := kubernetes.NewForConfig(genericServerConfig.LoopbackClientConfig)
 		if err != nil {
-			return fmt.Errorf("failed to create kubernetes client for persisting signing key: %w", err)
+			return fmt.Errorf("failed to create kubernetes client for ensuring signing key: %w", err)
 		}
 
-		// Ensure namespace exists (may race with bootstrap-required-resources hook)
-		err = ensureKommodityNamespace(ctx, kubeClient.CoreV1())
-		if err != nil {
-			return err
-		}
-
-		err = persistSigningKey(ctx, kubeClient.CoreV1(), signingKey, true)
-		if err != nil {
-			return fmt.Errorf("failed to persist signing key: %w", err)
-		}
-
-		return nil
+		// Namespace creation may race with the bootstrap-required-resources hook.
+		return ensureSigningKey(ctx, kubeClient.CoreV1(), signingKey)
 	}
 }
 

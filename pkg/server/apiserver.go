@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -30,17 +29,8 @@ func setupAPIServerConfig(ctx context.Context,
 	cfg *config.KommodityConfig,
 	openAPISpec *generatedopenapi.Spec,
 	scheme *runtime.Scheme,
-	codecs serializer.CodecFactory) (*genericapiserver.RecommendedConfig, *rsa.PrivateKey, error) {
+	codecs serializer.CodecFactory) (*genericapiserver.RecommendedConfig, *signingKeyProvider, error) {
 	genericServerConfig := genericapiserver.NewRecommendedConfig(codecs)
-
-	// Generate the service account signing key in-memory. This key is used for both
-	// the SA token authenticator and the token controller. It is persisted to a Secret
-	// by a PostStartHook once the server is listening, avoiding a chicken-and-egg problem
-	// where the loopback client would need to connect to the server before it starts.
-	signingKey, err := generateRSAPrivateKey()
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to generate signing key: %w", err)
-	}
 
 	genericServerConfig.FeatureGate = feature.DefaultFeatureGate
 	genericServerConfig.EquivalentResourceRegistry = runtime.NewEquivalentResourceRegistry()
@@ -85,11 +75,6 @@ func setupAPIServerConfig(ctx context.Context,
 	resourceConfig.EnableVersions(getSupportedGroupKindVersions()...)
 	genericServerConfig.MergedResourceConfig = resourceConfig
 
-	err = applyAuth(ctx, cfg, genericServerConfig, signingKey)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to apply authentication/authorization config: %w", err)
-	}
-
 	kubeClient, err := clientgoclientset.NewForConfig(loopbackConfig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create kube client: %w", err)
@@ -97,6 +82,19 @@ func setupAPIServerConfig(ctx context.Context,
 
 	genericServerConfig.SharedInformerFactory = clientgoinformers.NewSharedInformerFactory(
 		kubeClient, defaultResyncPeriod*time.Minute)
+
+	// The service account signing key is shared by all replicas through a Secret. It can only
+	// be loaded or created once the server listens, because the loopback client needs to
+	// connect to it, so the provider is primed later by the ensure-signing-key PostStartHook
+	// and then follows the Secret through the shared informer.
+	signingKey := newSigningKeyProvider(
+		genericServerConfig.SharedInformerFactory.Core().V1().Secrets().Lister(),
+		kubeClient.CoreV1())
+
+	err = applyAuth(ctx, cfg, genericServerConfig, signingKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to apply authentication/authorization config: %w", err)
+	}
 
 	err = applyAdmission(genericServerConfig, kubeClient)
 	if err != nil {
