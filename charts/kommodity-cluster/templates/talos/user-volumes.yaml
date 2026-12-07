@@ -11,24 +11,17 @@ Entries without a nameSuffix are skipped (no UserVolumeConfig generated).
 On Azure, nameSuffix is already required by the AzureMachineTemplate.
 On Scaleway, nameSuffix is optional — set it to get Talos-side provisioning.
 
-volumeType defaults to "partition": the volume is a GPT partition labeled
-u-<nameSuffix>, located by that label after creation, so the diskSelector
-is evaluated once at provisioning. "size" is required for partition (it
-sets minSize with headroom for GPT/MBR overhead: a size-100GB cloud disk
-cannot host a 100GB partition). Partition volumes are created at the full
-available size (maxSize unset means fill-disk) and grow: true re-expands
-the partition if the backing disk is later resized.
+volumeType defaults to "partition": a GPT partition labeled u-<nameSuffix>,
+located by that label after creation, so the diskSelector runs once at
+provisioning. Requires "size" (drives minSize, with headroom for GPT/MBR
+overhead); created filling the disk, grow: true follows later disk resizes.
 
 volumeType "disk" takes over the whole device and requires an explicit
-diskSelector identifying that single device (WWN/serial/persistent path):
-Talos rejects class selectors there (e.g. anything using system_disk —
-"error evaluating disk locator: no such attribute(s): system_disk") and a
-wrong match after a reboot would move the volume to another device.
+stable per-device diskSelector (WWN/serial/persistent path): Talos rejects
+class selectors like system_disk for disk volumes.
 
-An optional diskSelector field overrides the auto-generated size-based
-CEL selector (!system_disk && disk.size > (size-1)u * GB). Use this when
-the default selector is too imprecise (e.g., multiple data disks of
-similar size, or a local temp disk that matches the size threshold).
+Optional diskSelector overrides the auto-generated
+!system_disk && disk.size > (size-1)u * GB.
 
 See:
   - UserVolumeConfig: https://docs.siderolabs.com/talos/v1.14/reference/configuration/block/uservolumeconfig

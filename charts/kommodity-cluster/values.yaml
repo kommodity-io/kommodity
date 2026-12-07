@@ -322,18 +322,15 @@ kommodity:
     #     status: "False"
     #     timeout: 300s
 
-    #   # Optional: additional data disks. When nameSuffix is set, a Talos
-    #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition":
-    #   # the partition is created filling the disk (grow: true), with
-    #   # minSize = size-1 to leave headroom for GPT overhead, and it
-    #   # follows later disk resizes. "disk" takes over the whole device
-    #   # and REQUIRES an explicit stable per-device diskSelector
-    #   # (WWN/serial/persistent path) — Talos rejects class selectors
-    #   # like system_disk for disk volumes.
-    #   # Optional diskSelector overrides the auto-generated size-based
-    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB);
-    #   # partition entries always need size (drives minSize).
+    #   # Optional: additional data disks. With nameSuffix, a Talos
+    #   # UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>.
+    #   # volumeType "partition" (default): fills the disk, minSize = size-1
+    #   # (GPT/MBR headroom), grow: true on disk resize, size required.
+    #   # volumeType "disk": whole device, requires a stable per-device
+    #   # diskSelector (WWN/serial/persistent path) — Talos rejects class
+    #   # selectors like system_disk for disk volumes.
+    #   # Optional diskSelector overrides the auto-generated
+    #   # !system_disk && disk.size > (size-1)u * GB.
     #   additionalVolumes:
     #     - nameSuffix: data
     #       size: 100
@@ -422,18 +419,15 @@ kommodity:
     #       status: "False"
     #       timeout: 300s
 
-    #   # Optional: additional data disks. When nameSuffix is set, a Talos
-    #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. volumeType defaults to "partition":
-    #   # the partition is created filling the disk (grow: true), with
-    #   # minSize = size-1 to leave headroom for GPT overhead, and it
-    #   # follows later disk resizes. "disk" takes over the whole device
-    #   # and REQUIRES an explicit stable per-device diskSelector
-    #   # (WWN/serial/persistent path) — Talos rejects class selectors
-    #   # like system_disk for disk volumes.
-    #   # Optional diskSelector overrides the auto-generated size-based
-    #   # CEL selector (!system_disk && disk.size > (size-1)u * GB);
-    #   # partition entries always need size (drives minSize).
+    #   # Optional: additional data disks. With nameSuffix, a Talos
+    #   # UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>.
+    #   # volumeType "partition" (default): fills the disk, minSize = size-1
+    #   # (GPT/MBR headroom), grow: true on disk resize, size required.
+    #   # volumeType "disk": whole device, requires a stable per-device
+    #   # diskSelector (WWN/serial/persistent path) — Talos rejects class
+    #   # selectors like system_disk for disk volumes.
+    #   # Optional diskSelector overrides the auto-generated
+    #   # !system_disk && disk.size > (size-1)u * GB.
     #   additionalVolumes:
     #     - nameSuffix: data
     #       size: 100
