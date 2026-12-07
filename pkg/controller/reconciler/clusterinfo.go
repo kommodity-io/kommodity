@@ -95,16 +95,19 @@ func (r *ClusterInfoReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	facts, requeue := r.observeFacts(ctx, cluster)
-	if requeue {
-		return ctrl.Result{RequeueAfter: RequeueAfter}, nil
-	}
 
+	// The ClusterInfo exists as soon as the Cluster does — with empty facts
+	// while the kubeconfig secret is missing — so the inventory stays total.
 	err = r.upsertClusterInfo(ctx, cluster, facts)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
 	logger.Info("Reconciled ClusterInfo", zap.String("cluster", req.String()))
+
+	if requeue {
+		return ctrl.Result{RequeueAfter: RequeueAfter}, nil
+	}
 
 	return ctrl.Result{}, nil
 }
@@ -162,8 +165,10 @@ type clusterInfoFacts struct {
 	kubernetesVersion string
 }
 
-// observeFacts gathers the facts best-effort: a missing kubeconfig secret
-// requeues; unknown facts stay empty, never an error.
+// observeFacts gathers the facts best-effort: whatever is known is returned
+// immediately, unknown facts stay empty, and only a not-yet-created kubeconfig
+// secret requeues — the facts already observable without it (audience,
+// version) land on the ClusterInfo the moment the Cluster exists.
 func (r *ClusterInfoReconciler) observeFacts(
 	ctx context.Context,
 	cluster *clusterv1.Cluster,
@@ -171,6 +176,7 @@ func (r *ClusterInfoReconciler) observeFacts(
 	logger := logging.FromContext(ctx)
 
 	facts := clusterInfoFacts{}
+	requeue := false
 
 	kubeconfigSecret := &corev1.Secret{}
 
@@ -178,43 +184,37 @@ func (r *ClusterInfoReconciler) observeFacts(
 		Namespace: cluster.Namespace,
 		Name:     cluster.Name + kubeconfigSecretSuffix,
 	}, kubeconfigSecret)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return facts, true
-		}
-
+	switch {
+	case apierrors.IsNotFound(err):
+		requeue = true
+	case err != nil:
 		logger.Warn("failed to get kubeconfig secret",
 			zap.String("cluster", cluster.Namespace+"/"+cluster.Name),
 			zap.Error(err))
-
-		return facts, false
+	default:
+		kubeconfigFacts, parseErr := parseKubeconfigFacts(kubeconfigSecret.Data[secretValueKey])
+		if parseErr != nil {
+			logger.Warn("failed to extract kubeconfig facts",
+				zap.String("cluster", cluster.Namespace+"/"+cluster.Name),
+				zap.Error(parseErr))
+		} else {
+			facts.apiServer = kubeconfigFacts.apiServer
+			facts.caCertificate = kubeconfigFacts.caCertificate
+		}
 	}
-
-	kubeconfigFacts, parseErr := parseKubeconfigFacts(kubeconfigSecret.Data[secretValueKey])
-	if parseErr != nil {
-		logger.Warn("failed to extract kubeconfig facts",
-			zap.String("cluster", cluster.Namespace+"/"+cluster.Name),
-			zap.Error(parseErr))
-
-		return facts, false
-	}
-
-	facts.apiServer = kubeconfigFacts.apiServer
-	facts.caCertificate = kubeconfigFacts.caCertificate
 
 	audience, audienceErr := r.observeOIDCAudience(ctx, cluster)
 	if audienceErr != nil {
 		logger.Warn("failed to extract OIDC audience",
 			zap.String("cluster", cluster.Namespace+"/"+cluster.Name),
 			zap.Error(audienceErr))
-
-		return facts, false
+	} else {
+		facts.oidcAudience = audience
 	}
 
-	facts.oidcAudience = audience
 	facts.kubernetesVersion = r.observeKubernetesVersion(ctx, cluster)
 
-	return facts, false
+	return facts, requeue
 }
 
 // observeOIDCAudience extracts the OIDC audience from the machine config.

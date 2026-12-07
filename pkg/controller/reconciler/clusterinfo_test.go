@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -220,11 +219,78 @@ func TestClusterInfoReconciler_MissingKubeconfigSecretRequeues(t *testing.T) {
 	require.NoError(t, err, "a missing secret is a requeue, not an error")
 	assert.Equal(t, RequeueAfter, result.RequeueAfter, "a provisioning cluster must requeue")
 
+	// The ClusterInfo exists the moment the Cluster does — with empty facts.
 	info := &kommodityv1alpha1.ClusterInfo{}
 	fetchErr := rec.Get(context.Background(), client.ObjectKey{
 		Namespace: testClusterInfoNamespace, Name: testInfoClusterName,
 	}, info)
-	assert.True(t, apierrors.IsNotFound(fetchErr), "no ClusterInfo before the kubeconfig secret exists")
+	require.NoError(t, fetchErr, "the ClusterInfo must exist with empty facts")
+
+	assert.Empty(t, info.Status.APIServer, "apiServer empty while the secret is missing")
+	assert.Empty(t, info.Status.CACertificate, "CA empty while the secret is missing")
+	assert.Empty(t, info.Status.OIDCAudience, "audience empty while the secret is missing")
+	assert.Empty(t, info.Status.KubernetesVersion, "version empty while the secret is missing")
+	require.Len(t, info.Status.Conditions, 1, "exactly one condition")
+	assert.Equal(t, metav1.ConditionFalse, info.Status.Conditions[0].Status, "facts not ready")
+	assert.Equal(t, kubeconfigSecretMissingReason, info.Status.Conditions[0].Reason, "missing-secret reason")
+	require.Len(t, info.OwnerReferences, 1, "the ownerReference is set from the start")
+	assert.Equal(t, clusterInfoManagedByValue, info.Labels[clusterInfoManagedByLabel], "managed-by label")
+}
+
+func TestClusterInfoReconciler_PartialFactsFillIn(t *testing.T) {
+	t.Parallel()
+
+	// The Cluster exists with its machine config and control plane, but no
+	// kubeconfig secret yet: the observable facts land immediately.
+	rec := buildClusterInfoReconciler(t,
+		testCluster(),
+		machineConfigSecret(),
+		controlPlane(),
+	)
+
+	result, err := rec.Reconcile(context.Background(), testClusterInfoRequest())
+	require.NoError(t, err, "a missing kubeconfig secret is a requeue, not an error")
+	assert.Equal(t, RequeueAfter, result.RequeueAfter, "requeue until the kubeconfig exists")
+
+	info := &kommodityv1alpha1.ClusterInfo{}
+	fetchErr := rec.Get(context.Background(), client.ObjectKey{
+		Namespace: testClusterInfoNamespace, Name: testInfoClusterName,
+	}, info)
+	require.NoError(t, fetchErr, "the ClusterInfo must exist with the partial facts")
+
+	assert.Equal(t, testAudience, info.Status.OIDCAudience, "the audience is observable without the kubeconfig")
+	assert.Equal(t, testK8sVer, info.Status.KubernetesVersion, "the version is observable without the kubeconfig")
+	assert.Empty(t, info.Status.APIServer, "apiServer still empty")
+	assert.Empty(t, info.Status.CACertificate, "CA still empty")
+	require.Len(t, info.Status.Conditions, 1, "exactly one condition")
+	assert.Equal(t, metav1.ConditionFalse, info.Status.Conditions[0].Status, "facts not ready yet")
+
+	firstUID := info.UID
+	firstResourceVersion := info.ResourceVersion
+
+	// The kubeconfig secret arrives: the facts patch onto the same object.
+	createErr := rec.Create(context.Background(), kubeconfigSecret(testKubeconfig(t)))
+	require.NoError(t, createErr, "seeding the kubeconfig secret must succeed")
+
+	_, err = rec.Reconcile(context.Background(), testClusterInfoRequest())
+	require.NoError(t, err, "the follow-up reconcile must succeed")
+
+	patched := &kommodityv1alpha1.ClusterInfo{}
+	fetchErr = rec.Get(context.Background(), client.ObjectKey{
+		Namespace: testClusterInfoNamespace, Name: testInfoClusterName,
+	}, patched)
+	require.NoError(t, fetchErr, "the ClusterInfo must still exist")
+
+	assert.Equal(t, firstUID, patched.UID, "the facts patch in place, no recreate")
+	assert.NotEqual(t, firstResourceVersion, patched.ResourceVersion, "the object advanced")
+
+	assert.Equal(t, testAPIServer, patched.Status.APIServer, "apiServer patched in")
+	assert.Equal(t, testCAPem, patched.Status.CACertificate, "CA patched in")
+	assert.Equal(t, testAudience, patched.Status.OIDCAudience, "audience preserved")
+	assert.Equal(t, testK8sVer, patched.Status.KubernetesVersion, "version preserved")
+	require.Len(t, patched.Status.Conditions, 1, "exactly one condition")
+	assert.Equal(t, metav1.ConditionTrue, patched.Status.Conditions[0].Status, "facts ready after the patch")
+	assert.Equal(t, factsReadyReason, patched.Status.Conditions[0].Reason, "ready reason after the patch")
 }
 
 func TestClusterInfoReconciler_NeverCarriesCredentials(t *testing.T) {
