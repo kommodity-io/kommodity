@@ -95,6 +95,15 @@ func setUpExtraReconcilers(ctx context.Context,
 		return fmt.Errorf("failed to setup Autoscaler reconciler: %w", err)
 	}
 
+	// Not provider-gated: the ClusterInfo mirror works for every CAPI
+	// cluster regardless of its infrastructure provider.
+	err = (&ClusterInfoReconciler{
+		Client: (*manager).GetClient(),
+	}).SetupWithManager(ctx, *manager, controllerOpts)
+	if err != nil {
+		return fmt.Errorf("failed to setup ClusterInfo reconciler: %w", err)
+	}
+
 	if azureProviderEnabled(cfg) {
 		err = (&AzureCredentialMaterializer{
 			Client: (*manager).GetClient(),

@@ -1,0 +1,83 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: clusterinfos.k8s.kommodity.io
+spec:
+  group: k8s.kommodity.io
+  names:
+    kind: ClusterInfo
+    listKind: ClusterInfoList
+    plural: clusterinfos
+    singular: clusterinfo
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: API Server
+          type: string
+          jsonPath: .status.apiServer
+        - name: Version
+          type: string
+          jsonPath: .status.kubernetesVersion
+        - name: OIDC Audience
+          type: string
+          jsonPath: .status.oidcAudience
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+            status:
+              type: object
+              properties:
+                apiServer:
+                  type: string
+                caCertificate:
+                  type: string
+                  # A PEM-encoded certificate is roughly 1-2KB; the generous
+                  # bound admits chained CAs without failing validation.
+                  maxLength: 65536
+                oidcAudience:
+                  type: string
+                kubernetesVersion:
+                  type: string
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys:
+                    - type
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - reason
+                      - message
+                      - lastTransitionTime
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                          - "True"
+                          - "False"
+                          - Unknown
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string

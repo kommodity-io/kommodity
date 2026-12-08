@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
+	libkapiauth "github.com/kommodity-io/kommodity/pkg/libkapi/auth"
 	generatedopenapi "github.com/kommodity-io/kommodity/pkg/openapi"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
@@ -91,10 +92,12 @@ func setupAPIServerConfig(ctx context.Context,
 		genericServerConfig.SharedInformerFactory.Core().V1().Secrets().Lister(),
 		kubeClient.CoreV1())
 
-	err = applyAuth(ctx, cfg, genericServerConfig, signingKey)
+	rbacSource, err := applyAuth(ctx, cfg, genericServerConfig, signingKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to apply authentication/authorization config: %w", err)
 	}
+
+	wireRBACListers(rbacSource, genericServerConfig.SharedInformerFactory)
 
 	err = applyAdmission(genericServerConfig, kubeClient)
 	if err != nil {
@@ -102,6 +105,23 @@ func setupAPIServerConfig(ctx context.Context,
 	}
 
 	return genericServerConfig, signingKey, nil
+}
+
+// wireRBACListers feeds the RBAC authorizer its listers; registering the
+// informers is what makes the factory start them.
+func wireRBACListers(rbacSource *libkapiauth.RBACListerSource, factory clientgoinformers.SharedInformerFactory) {
+	if rbacSource == nil {
+		return
+	}
+
+	rbacV1 := factory.Rbac().V1()
+
+	rbacSource.SetListers(
+		rbacV1.Roles().Lister(),
+		rbacV1.RoleBindings().Lister(),
+		rbacV1.ClusterRoles().Lister(),
+		rbacV1.ClusterRoleBindings().Lister(),
+	)
 }
 
 func setupNewLoopbackClientConfig(secureServing *genericapiserver.SecureServingInfo,
