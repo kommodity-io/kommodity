@@ -6,7 +6,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	kommodityv1alpha1 "github.com/kommodity-io/kommodity/pkg/apis/kommodity/v1alpha1"
+	kommodityv1alpha1 "github.com/kommodity-io/kommodity/apis/v1alpha1"
 	"github.com/kommodity-io/kommodity/pkg/ui/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

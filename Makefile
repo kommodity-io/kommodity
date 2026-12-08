@@ -105,14 +105,17 @@ clean: ## Clean the build artifacts.
 .PHONY: test
 test: ## Run the tests.
 	go test -cover -v ./...
+	cd apis && go test -cover -v ./...
 
 lint: ## Run the linter.
 	$(LINTER) run
 	cd pkg/test && go tool -modfile=../../go.mod golangci-lint run
+	cd apis && go tool -modfile=../go.mod golangci-lint run
 
 lint-fix: ## Run the linter and fix issues.
 	$(LINTER) run --fix
 	cd pkg/test && go tool -modfile=../../go.mod golangci-lint run --fix
+	cd apis && go tool -modfile=../go.mod golangci-lint run --fix
 
 generate: fetch-providers ## Run code generation.
 	go generate ./...

@@ -16,12 +16,14 @@ RUN go env -w GOCACHE=/go-cache
 RUN go env -w GOMODCACHE=/gomod-cache
 
 COPY go.mod go.sum ./
+COPY apis/go.mod apis/go.sum ./apis/
 RUN --mount=type=cache,target=/gomod-cache go mod download
 
 # Copy only Go sources and embedded assets so non-Go changes (charts,
 # docs, terraform) don't invalidate the compile cache.
 COPY public ./public
 COPY cmd ./cmd
+COPY apis ./apis
 COPY pkg ./pkg
 RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} \

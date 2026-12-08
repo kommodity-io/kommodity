@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	kommodityv1alpha1 "github.com/kommodity-io/kommodity/pkg/apis/kommodity/v1alpha1"
+	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
@@ -240,12 +240,12 @@ func applyProviderResources(
 
 	// Kommodity's own ClusterInfo CRD rides the same hook: no conversion
 	// webhook, so it applies directly from the embedded manifest.
-	err = kommodityv1alpha1.ApplyCRD(ctx, dynamicClient)
+	err = install.ApplyCRD(ctx, dynamicClient)
 	if err != nil {
 		return fmt.Errorf("failed to apply the ClusterInfo CRD: %w", err)
 	}
 
-	err = kommodityv1alpha1.ApplyClusterInfoRBAC(ctx, dynamicClient, cfg.AuthConfig.ClusterInfoReaders)
+	err = install.ApplyClusterInfoRBAC(ctx, dynamicClient, cfg.AuthConfig.ClusterInfoReaders)
 	if err != nil {
 		return fmt.Errorf("failed to apply the ClusterInfo RBAC: %w", err)
 	}
@@ -461,7 +461,7 @@ func waitForProviderCRDsAreEstablished(ctx context.Context,
 	// post-start hooks run concurrently with this one — the controller
 	// manager's ClusterInfo informer fails its initial sync unless the wait
 	// also covers k8s.kommodity.io.
-	clusterInfoGroupKinds := kommodityv1alpha1.ClusterInfoGroupKinds()
+	clusterInfoGroupKinds := install.ClusterInfoGroupKinds()
 
 	validator := validatingResources{
 		providerGroupResources: maps.Clone(providerCache.GetProviderGroupResources()),
