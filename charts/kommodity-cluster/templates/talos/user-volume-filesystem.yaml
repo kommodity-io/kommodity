@@ -1,0 +1,39 @@
+{{/*
+Filesystem block for Talos UserVolumeConfig volumes (additionalVolumes,
+instanceVolumes). Shared by user-volumes.yaml and instance-volumes.yaml.
+
+Passes through the Talos v1.14 FilesystemSpec:
+  https://docs.siderolabs.com/talos/v1.14/reference/configuration/block/uservolumeconfig#filesystem
+
+  - type: xfs (default), ext4, or btrfs
+  - projectQuotaSupport: bool (xfs only)
+  - xfs.minAllocationGroupSize: e.g. 128MB
+
+Usage: {{ include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "instanceVolumes") | nindent 2 }}
+Returns empty string when the volume has no filesystem block. Output is built
+with printf so leading indentation survives template whitespace trimming;
+callers add the 2-space document indentation via nindent.
+*/}}
+{{- define "kommodity.talos.userVolumeFilesystem" -}}
+{{- $fs := default dict (dig "filesystem" nil .vol) -}}
+{{- if $fs }}
+{{- $fsType := default "xfs" $fs.type -}}
+{{- $validFsTypes := list "ext4" "xfs" "btrfs" -}}
+{{- if not (has $fsType $validFsTypes) -}}
+{{- fail (printf "%s[].filesystem.type must be one of %s, got %q" .prefix (join ", " $validFsTypes) $fsType) -}}
+{{- end -}}
+{{- if and (ne $fsType "xfs") (or (hasKey $fs "projectQuotaSupport") $fs.xfs) -}}
+{{- fail (printf "%s[].filesystem.projectQuotaSupport and xfs options are valid only for type xfs, got %q" .prefix $fsType) -}}
+{{- end -}}
+{{- $out := printf "filesystem:\n  type: %s" (quote $fsType) -}}
+{{- if hasKey $fs "projectQuotaSupport" -}}
+{{- $out = printf "%s\n  projectQuotaSupport: %v" $out $fs.projectQuotaSupport -}}
+{{- end -}}
+{{- with $fs.xfs -}}
+{{- with .minAllocationGroupSize -}}
+{{- $out = printf "%s\n  xfs:\n    minAllocationGroupSize: %s" $out . -}}
+{{- end -}}
+{{- end -}}
+{{- $out -}}
+{{- end -}}
+{{- end -}}
