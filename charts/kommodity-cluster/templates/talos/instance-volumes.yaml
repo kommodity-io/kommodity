@@ -108,7 +108,7 @@ Returns empty string when instanceVolumes is not set or empty.
 {{- end }}
 {{- end }}
 {{- if $fs }}
-{{- include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "instanceVolumes") -}}
+{{- include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "instanceVolumes") | nindent 2 -}}
 {{- end }}
 {{- if $enc }}
   encryption:

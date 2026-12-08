@@ -9,12 +9,13 @@ Passes through the Talos v1.14 FilesystemSpec:
   - projectQuotaSupport: bool (xfs only)
   - xfs.minAllocationGroupSize: e.g. 128MB
 
-Usage: {{ include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "instanceVolumes") }}
-Returns empty string when the volume has no filesystem block.
+Usage: {{ include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "instanceVolumes") | nindent 2 }}
+Returns empty string when the volume has no filesystem block. Output is
+serialized via toYaml; callers add the 2-space document indentation via nindent.
 */}}
 {{- define "kommodity.talos.userVolumeFilesystem" -}}
 {{- $fs := default dict (dig "filesystem" nil .vol) -}}
-{{- if $fs }}
+{{- if $fs -}}
 {{- $fsType := default "xfs" $fs.type -}}
 {{- $validFsTypes := list "ext4" "xfs" "btrfs" -}}
 {{- if not (has $fsType $validFsTypes) -}}
@@ -23,16 +24,14 @@ Returns empty string when the volume has no filesystem block.
 {{- if and (ne $fsType "xfs") (or (hasKey $fs "projectQuotaSupport") $fs.xfs) -}}
 {{- fail (printf "%s[].filesystem.projectQuotaSupport and xfs options are valid only for type xfs, got %q" .prefix $fsType) -}}
 {{- end -}}
-  filesystem:
-    type: {{ $fsType | quote }}
-{{- if hasKey $fs "projectQuotaSupport" }}
-    projectQuotaSupport: {{ $fs.projectQuotaSupport }}
-{{- end }}
-{{- with $fs.xfs }}
-{{- with .minAllocationGroupSize }}
-    xfs:
-      minAllocationGroupSize: {{ . }}
-{{- end }}
-{{- end }}
+{{- $fsOut := dict "type" $fsType -}}
+{{- if hasKey $fs "projectQuotaSupport" -}}
+{{- $_ := set $fsOut "projectQuotaSupport" $fs.projectQuotaSupport -}}
+{{- end -}}
+{{- if and $fs.xfs $fs.xfs.minAllocationGroupSize -}}
+{{- $_ := set $fsOut "xfs" (dict "minAllocationGroupSize" $fs.xfs.minAllocationGroupSize) -}}
+{{- end -}}
+filesystem:
+{{ toYaml $fsOut | indent 2 }}
 {{- end -}}
 {{- end -}}

@@ -475,13 +475,31 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
-          pattern: 'type: "xfs"'
+          pattern: "type: xfs"
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
           pattern: "projectQuotaSupport: true"
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
           pattern: "minAllocationGroupSize: 128MB"
+
+  - it: should render filesystem block on its own line for instanceVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.instanceVolumes:
+        - nameSuffix: scratch
+          diskSelector: "disk.model == 'scratch'"
+          grow: true
+          filesystem:
+            type: xfs
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "grow: true\nfilesystem:\n  type: xfs"
+      - not: true
+        matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'grow: truefilesystem'
 
   - it: should default filesystem.type to xfs when filesystem set without type
     template: templates/talos/configtemplate.yaml
@@ -494,7 +512,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
-          pattern: 'type: "xfs"'
+          pattern: "type: xfs"
 
   - it: should not emit filesystem block for instanceVolumes when omitted
     template: templates/talos/configtemplate.yaml
@@ -726,6 +744,25 @@ tests:
           path: spec.template.spec.strategicPatches[1]
           pattern: 'grow: true'
 
+  # Regression: filesystem block must start on its own line with correct
+  # indentation (a trimming bug glued it onto "grow: true").
+  - it: should render filesystem block on its own line for additionalVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          filesystem:
+            type: xfs
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "grow: true\nfilesystem:\n  type: xfs"
+      - not: true
+        matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'grow: truefilesystem'
+
   - it: should emit filesystem block for additionalVolumes
     template: templates/talos/configtemplate.yaml
     set:
@@ -740,7 +777,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
-          pattern: 'type: "xfs"'
+          pattern: "type: xfs"
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
           pattern: "projectQuotaSupport: true"
@@ -759,7 +796,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
-          pattern: 'type: "ext4"'
+          pattern: "type: ext4"
 
   - it: should not emit filesystem block for additionalVolumes when omitted
     template: templates/talos/configtemplate.yaml
