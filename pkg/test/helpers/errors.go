@@ -16,4 +16,5 @@ var (
 	errInvalidZone             = errors.New("invalid zone provided")
 	errRepoRootNotFound        = errors.New("repo root not found")
 	errContainerNil            = errors.New("container is nil")
+	errLBHostEndpointMissing   = errors.New("dockercluster has no LB host endpoint annotation yet")
 )

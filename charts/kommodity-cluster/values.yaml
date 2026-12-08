@@ -40,8 +40,11 @@ kommodity:
       # - prevent the creation of a public network interface
       # - create a private network and attach the nodes to it (Scaleway only)
       # - create a public gateway and attach it to the private network (Scaleway only)
-      public: false
-      nodeCIDR: <REPLACE-ME> # CIDR range for nodes, required if public is false.
+      # The default (true) suits local providers (Docker, Byot, Hetzner):
+      # nodes are reachable directly. Private-cloud values files (Scaleway,
+      # Azure, KubeVirt) set public: false.
+      public: true
+      # nodeCIDR: 10.200.0.0/20 # required if public is false
     cluster:
       podCIDR:
         - 100.64.0.0/11

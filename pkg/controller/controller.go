@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"slices"
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/zapr"
@@ -13,6 +14,7 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/controller/webhook"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/talosproxy"
+	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -168,9 +170,27 @@ func setupTalosProxy(ctx context.Context,
 		return fmt.Errorf("failed to bind Talos proxy listener: %w", err)
 	}
 
+	// Docker machine and load balancer containers must not inherit the
+	// process proxy environment: the proxy listens on the kommodity host's
+	// loopback, which does not exist in the container's network namespace.
+	// Excluding the docker network's subnets from NO_PROXY makes upstream
+	// CAPD (which copies the proxy env, including NO_PROXY, into every
+	// container it creates) bypass the proxy for in-network traffic. The
+	// proxy stays up for the remaining, private cloud clusters.
 	err = talosproxy.SetProxyEnv(logging.FromContext(ctx), proxy.Addr())
 	if err != nil {
 		return fmt.Errorf("failed to set proxy environment variables: %w", err)
+	}
+
+	if slices.Contains(kommodityConfig.InfrastructureProviders, config.ProviderDocker) {
+		cidrs, cidrErr := reconciler.DockerNetworkCIDRs(ctx)
+		if cidrErr != nil {
+			logger.Warn("Could not exclude the docker network from the proxy environment; "+
+				"Docker machine containers may inherit the proxy env",
+				zap.Error(cidrErr))
+		} else {
+			talosproxy.AppendNoProxy(cidrs...)
+		}
 	}
 
 	err = manager.Add(proxy)

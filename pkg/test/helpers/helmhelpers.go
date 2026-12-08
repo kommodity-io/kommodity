@@ -10,6 +10,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -28,6 +29,21 @@ func installKommodityClusterChart(
 ) chartutil.Values {
 	t.Helper()
 
+	return installKommodityClusterChartCfg(t, env.KommodityCfg, releaseName, namespace, infra)
+}
+
+// installKommodityClusterChartCfg is the config-based variant of
+// installKommodityClusterChart for environments that don't use the shared
+// TestEnvironment (e.g. the Docker provider's own rig).
+func installKommodityClusterChartCfg(
+	t *testing.T,
+	kommodityCfg *rest.Config,
+	releaseName string,
+	namespace string,
+	infra Infrastructure,
+) chartutil.Values {
+	t.Helper()
+
 	repoRoot, err := FindRepoRoot()
 	require.NoError(t, err)
 
@@ -36,7 +52,7 @@ func installKommodityClusterChart(
 
 	cfg := new(action.Configuration)
 	restGetter := genericclioptions.NewConfigFlags(false)
-	apiServer := env.KommodityCfg.Host
+	apiServer := kommodityCfg.Host
 	// Pin the kubeconfig to an empty file so helm talks only to the test
 	// container and never resolves contexts from the developer's ~/.kube/config.
 	emptyKubeconfig := os.DevNull
@@ -67,6 +83,19 @@ func installKommodityClusterChart(
 	require.NoError(t, err)
 
 	return values
+}
+
+// InstallKommodityClusterChartDocker installs the kommodity helm chart with
+// the default (Docker provider) values.
+func InstallKommodityClusterChartDocker(
+	t *testing.T,
+	kommodityCfg *rest.Config,
+	releaseName string,
+	namespace string,
+) {
+	t.Helper()
+
+	installKommodityClusterChartCfg(t, kommodityCfg, releaseName, namespace, DockerInfra{})
 }
 
 // InstallKommodityClusterChartScaleway installs the kommodity-cluster helm chart with Scaleway values.

@@ -33,4 +33,17 @@ var (
 	// identity chain (AzureClusterIdentity → clientSecret) is not complete
 	// yet and the reconcile should retry shortly.
 	ErrLBProbeFixCredentialsPending = errors.New("azure LB probe fix credentials pending")
+	// ErrDockerTalosMissingDependency is returned when the docker-talos
+	// reconciler is set up without its client or maintenance-API seam.
+	ErrDockerTalosMissingDependency = errors.New("docker-talos reconciler dependency missing")
+	// ErrLBReconcilerMissingDependency is returned when the docker-cluster
+	// LB reconciler is set up without its client or LB ensurer seam.
+	ErrLBReconcilerMissingDependency = errors.New("docker-cluster-lb reconciler dependency missing")
+	// ErrLBContainerNotFound indicates the cluster's load balancer
+	// container does not exist yet (kommodity has not pre-created it, or
+	// it was removed).
+	ErrLBContainerNotFound = errors.New("lb container not found")
+	// ErrLBHostPortNotFound indicates the LB container has no published
+	// host port for its frontend port.
+	ErrLBHostPortNotFound = errors.New("lb host port not found")
 )

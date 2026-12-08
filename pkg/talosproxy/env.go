@@ -3,6 +3,7 @@ package talosproxy
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"go.uber.org/zap"
@@ -74,4 +75,29 @@ func appendNoProxy() error {
 	}
 
 	return nil
+}
+
+// AppendNoProxy adds entries to NO_PROXY after the proxy environment has
+// been configured, ignoring duplicates. It excludes infrastructure
+// networks (e.g. the docker "kind" network) from proxying so containers
+// created by in-process controllers inherit the bypass.
+func AppendNoProxy(entries ...string) {
+	if len(entries) == 0 {
+		return
+	}
+
+	current := os.Getenv(envNoProxy)
+
+	var parts []string
+	if current != "" {
+		parts = append(parts, current)
+	}
+
+	for _, entry := range slices.Compact(entries) {
+		if !strings.Contains(current, entry) {
+			parts = append(parts, entry)
+		}
+	}
+
+	_ = os.Setenv(envNoProxy, strings.Join(parts, ","))
 }
