@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	kommodityv1alpha1 "github.com/kommodity-io/kommodity/pkg/apis/kommodity/v1alpha1"
+	kommodityv1alpha1 "github.com/kommodity-io/kommodity/apis/v1alpha1"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/kine"
 	"github.com/kommodity-io/kommodity/pkg/logging"

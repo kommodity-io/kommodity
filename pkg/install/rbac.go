@@ -1,4 +1,4 @@
-package v1alpha1
+package install
 
 import (
 	"context"
@@ -22,12 +22,11 @@ const (
 	clusterInfoReaderRoleName = "kommodity:clusterinfos-reader"
 	// clusterInfoReaderBindingName binds the role to the configured readers.
 	clusterInfoReaderBindingName = "kommodity:clusterinfos-readers"
+	rbacAPIGroup                = "rbac.authorization.k8s.io"
 )
 
 //go:embed rbac.yaml
 var clusterInfoReaderRole []byte
-
-const rbacAPIGroup = "rbac.authorization.k8s.io"
 
 //nolint:gochecknoglobals // constants in var form for the dynamic client
 var (
@@ -44,7 +43,7 @@ func ApplyClusterInfoRBAC(ctx context.Context, dynamicClient dynamic.Interface, 
 
 	err := yaml.Unmarshal(clusterInfoReaderRole, &role.Object)
 	if err != nil {
-		return fmt.Errorf("failed to decode the %s manifest: %w", clusterInfoReaderRoleName, err)
+		return fmt.Errorf(errDecodeManifest, clusterInfoReaderRoleName, err)
 	}
 
 	err = upsertDynamic(ctx, dynamicClient, rbacRoleGVR, role, clusterInfoReaderRoleName)
@@ -81,7 +80,7 @@ func ApplyClusterInfoRBAC(ctx context.Context, dynamicClient dynamic.Interface, 
 
 	binding, convErr := runtime.DefaultUnstructuredConverter.ToUnstructured(bindingTyped)
 	if convErr != nil {
-		return fmt.Errorf("failed to convert the %s binding: %w", clusterInfoReaderBindingName, convErr)
+		return fmt.Errorf(errConvertBinding, clusterInfoReaderBindingName, convErr)
 	}
 
 	err = upsertDynamic(ctx, dynamicClient, rbacBindingGVR,
@@ -106,19 +105,19 @@ func upsertDynamic(
 	}
 
 	if !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("failed to create %s: %w", name, err)
+		return fmt.Errorf(errCreateObject, name, err)
 	}
 
 	existing, getErr := dynamicClient.Resource(gvr).Get(ctx, name, metav1.GetOptions{})
 	if getErr != nil {
-		return fmt.Errorf("failed to get existing %s: %w", name, getErr)
+		return fmt.Errorf(errGetObject, name, getErr)
 	}
 
 	obj.SetResourceVersion(existing.GetResourceVersion())
 
 	_, err = dynamicClient.Resource(gvr).Update(ctx, obj, metav1.UpdateOptions{})
 	if err != nil {
-		return fmt.Errorf("failed to update %s: %w", name, err)
+		return fmt.Errorf(errUpdateObject, name, err)
 	}
 
 	return nil

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	kommodityv1alpha1 "github.com/kommodity-io/kommodity/pkg/apis/kommodity/v1alpha1"
+	kommodityv1alpha1 "github.com/kommodity-io/kommodity/apis/v1alpha1"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/ui/api"
 	"go.uber.org/zap"
