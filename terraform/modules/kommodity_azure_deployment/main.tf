@@ -356,6 +356,10 @@ resource "azurerm_container_app" "kommodity-app" {
         name  = "KOMMODITY_INSTANCE_NAME"
         value = var.kommodity_container.instance_name
       }
+      env {
+        name  = "KOMMODITY_CLUSTER_INFO_READERS"
+        value = var.kommodity_container.cluster_info_readers
+      }
       dynamic "env" {
         for_each = var.kommodity_container.azure_default_credential_secret != "" ? [var.kommodity_container.azure_default_credential_secret] : []
         content {
