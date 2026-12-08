@@ -11,10 +11,11 @@ Entries without a nameSuffix are skipped (no UserVolumeConfig generated).
 On Azure, nameSuffix is already required by the AzureMachineTemplate.
 On Scaleway, nameSuffix is optional — set it to get Talos-side provisioning.
 
-An optional diskSelector field overrides the auto-generated size-based
-CEL selector. Use this when the default selector (size-based) is too
-imprecise (e.g., multiple data disks of similar size, or a local temp
-disk that matches the size threshold).
+volumeType defaults to "partition": a GPT partition labeled u-<nameSuffix>
+is created. volumeType "disk" takes over the whole device.
+
+Optional diskSelector overrides the auto-generated
+!system_disk && disk.size > (size-1)u * GB.
 
 See:
   - UserVolumeConfig: https://docs.siderolabs.com/talos/v1.14/reference/configuration/block/uservolumeconfig
@@ -30,21 +31,38 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
 {{- range $vol := $volumes }}
 {{- if $vol.nameSuffix }}
 {{- $name := $vol.nameSuffix -}}
+{{- $volumeType := default "partition" $vol.volumeType -}}
+{{- $validVolumeTypes := list "disk" "partition" -}}
+{{- if not (has $volumeType $validVolumeTypes) -}}
+{{- fail (printf "additionalVolumes[].volumeType must be one of %s, got %q" (join ", " $validVolumeTypes) $volumeType) -}}
+{{- end -}}
 {{- $selector := $vol.diskSelector -}}
 {{- if not $selector }}
+{{- if eq $volumeType "disk" }}
+{{- fail "additionalVolumes[].diskSelector is required for volumeType disk (Talos rejects class selectors like system_disk for disk volumes; use a stable per-device selector: WWN/serial/persistent path)" -}}
+{{- end }}
 {{- if not $vol.size }}
 {{- fail "additionalVolumes[].size is required when diskSelector is not set (used to generate the disk selector CEL expression)" -}}
 {{- end }}
-{{- $selector = printf "system_disk == false && disk.size > %vu * GB" (sub $vol.size 1) -}}
+{{- $selector = printf "!system_disk && disk.size > %vu * GB" (sub $vol.size 1) -}}
+{{- end }}
+{{- if eq $volumeType "partition" }}
+{{- if not $vol.size }}
+{{- fail "additionalVolumes[].size is required for volumeType partition (used for minSize, with headroom for GPT/MBR overhead)" -}}
+{{- end }}
 {{- end }}
 - |
   apiVersion: v1alpha1
   kind: UserVolumeConfig
   name: {{ $name }}
-  volumeType: disk
+  volumeType: {{ $volumeType | quote }}
   provisioning:
     diskSelector:
       match: {{ $selector | quote }}
+{{- if eq $volumeType "partition" }}
+    minSize: {{ sub $vol.size 1 }}GB
+    grow: true
+{{- end }}
 {{- if $kmsEndpoint }}
   encryption:
     provider: luks2
