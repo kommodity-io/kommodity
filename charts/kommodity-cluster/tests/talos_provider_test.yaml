@@ -483,8 +483,6 @@ tests:
           path: spec.template.spec.strategicPatches[1]
           pattern: "minAllocationGroupSize: 128MB"
 
-  # Regression: filesystem block must start on its own line with correct
-  # indentation (a trimming bug glued it onto "grow: true").
   - it: should render filesystem block on its own line for instanceVolumes
     template: templates/talos/configtemplate.yaml
     set:
