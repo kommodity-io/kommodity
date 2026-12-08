@@ -1,4 +1,4 @@
-VERSION			?= $(shell git describe --tags --always)
+VERSION			?= $(shell git describe --tags --always --match 'v[0-9]*')
 export VERSION
 TREE_STATE		?= $(shell git describe --always --dirty --exclude='*' | grep -q dirty && echo dirty || echo clean)
 export TREE_STATE
