@@ -39,3 +39,22 @@ run "ingress_ip_restrictions_empty_default_allows_all" {
     error_message = "Default (empty list) must produce no IP security restrictions."
   }
 }
+
+run "cluster_info_readers_reach_container_env" {
+  command = plan
+
+  variables {
+    kommodity_container = {
+      image_version        = "vtest"
+      cluster_info_readers = "d084529c-b3ab-42da-8446-78c7dae58d39"
+    }
+  }
+
+  assert {
+    condition = contains(
+      [for e in azurerm_container_app.kommodity-app.template[0].container[0].env : "${e.name}=${e.value}"],
+      "KOMMODITY_CLUSTER_INFO_READERS=d084529c-b3ab-42da-8446-78c7dae58d39",
+    )
+    error_message = "cluster_info_readers must reach the container as KOMMODITY_CLUSTER_INFO_READERS."
+  }
+}
