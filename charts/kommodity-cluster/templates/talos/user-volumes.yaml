@@ -67,6 +67,7 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
       match: {{ $selector | quote }}
 {{- if eq $volumeType "partition" }}
     minSize: {{ sub $vol.size 1 }}GB
+    grow: true
 {{- end }}
 {{- if $kmsEndpoint }}
   encryption:
