@@ -1,10 +1,10 @@
-package v1alpha1_test
+package install_test
 
 import (
 	"context"
 	"testing"
 
-	kommodityv1alpha1 "github.com/kommodity-io/kommodity/pkg/apis/kommodity/v1alpha1"
+	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -53,7 +53,7 @@ func TestApplyClusterInfoRBAC_NoReadersCreatesRoleOnly(t *testing.T) {
 
 	client := readerClient(t)
 
-	require.NoError(t, kommodityv1alpha1.ApplyClusterInfoRBAC(context.Background(), client, nil))
+	require.NoError(t, install.ApplyClusterInfoRBAC(context.Background(), client, nil))
 
 	role := getClusterRole(t, client, "kommodity:clusterinfos-reader")
 	rules, _, err := unstructured.NestedSlice(role.Object, "rules")
@@ -78,7 +78,7 @@ func TestApplyClusterInfoRBAC_BindsConfiguredReaders(t *testing.T) {
 	client := readerClient(t)
 
 	readers := []string{"11111111-2222-3333-4444-555555555555", "99999999-8888-7777-6666-555555555555"}
-	require.NoError(t, kommodityv1alpha1.ApplyClusterInfoRBAC(context.Background(), client, readers))
+	require.NoError(t, install.ApplyClusterInfoRBAC(context.Background(), client, readers))
 
 	binding, err := client.Resource(rbacGVR("clusterrolebindings")).
 		Get(context.Background(), "kommodity:clusterinfos-readers", metav1.GetOptions{})
@@ -97,7 +97,7 @@ func TestApplyClusterInfoRBAC_BindsConfiguredReaders(t *testing.T) {
 	}
 
 	// Idempotent: applying again with the same readers updates in place.
-	require.NoError(t, kommodityv1alpha1.ApplyClusterInfoRBAC(context.Background(), client, readers))
+	require.NoError(t, install.ApplyClusterInfoRBAC(context.Background(), client, readers))
 
 	bindingAgain, err := client.Resource(rbacGVR("clusterrolebindings")).
 		Get(context.Background(), "kommodity:clusterinfos-readers", metav1.GetOptions{})
