@@ -22,6 +22,11 @@ Each entry supports:
       provider: luks2
       keySource: nodeID or kms (default: kms when kommodity.kms.enabled, else nodeID)
       lockToState: true (recommended)
+  - filesystem (optional): passed through to Talos:
+      type: xfs (default), ext4, or btrfs
+      projectQuotaSupport: true (xfs only)
+      xfs:
+        minAllocationGroupSize: e.g. 128MB
 
 ### diskSelector
 
@@ -82,6 +87,7 @@ Returns empty string when instanceVolumes is not set or empty.
 {{- if not (has $volumeType $validVolumeTypes) -}}
 {{- fail (printf "instanceVolumes[].volumeType must be one of %s, got %q" (join ", " $validVolumeTypes) $volumeType) -}}
 {{- end -}}
+{{- $fs := default dict (dig "filesystem" nil $vol) -}}
 - |
   apiVersion: v1alpha1
   kind: UserVolumeConfig
@@ -100,6 +106,9 @@ Returns empty string when instanceVolumes is not set or empty.
 {{- if (dig "grow" false $vol) }}
     grow: true
 {{- end }}
+{{- end }}
+{{- if $fs }}
+{{- include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "instanceVolumes") -}}
 {{- end }}
 {{- if $enc }}
   encryption:

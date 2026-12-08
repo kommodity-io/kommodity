@@ -461,6 +461,78 @@ tests:
           path: spec.template.spec.strategicPatches[1]
           pattern: "disk.model == 'scratch'"
 
+  - it: should emit filesystem block for instanceVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.instanceVolumes:
+        - nameSuffix: scratch
+          diskSelector: "disk.model == 'scratch'"
+          filesystem:
+            type: xfs
+            projectQuotaSupport: true
+            xfs:
+              minAllocationGroupSize: 128MB
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'type: "xfs"'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "projectQuotaSupport: true"
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "minAllocationGroupSize: 128MB"
+
+  - it: should default filesystem.type to xfs when filesystem set without type
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.instanceVolumes:
+        - nameSuffix: scratch
+          diskSelector: "disk.model == 'scratch'"
+          filesystem:
+            projectQuotaSupport: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'type: "xfs"'
+
+  - it: should not emit filesystem block for instanceVolumes when omitted
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.instanceVolumes:
+        - nameSuffix: scratch
+          diskSelector: "disk.model == 'scratch'"
+    asserts:
+      - not: true
+        matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "filesystem:"
+
+  - it: should fail on invalid filesystem.type for instanceVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.instanceVolumes:
+        - nameSuffix: scratch
+          diskSelector: "disk.model == 'scratch'"
+          filesystem:
+            type: zfs
+    asserts:
+      - failedTemplate:
+          errorMessage: 'instanceVolumes[].filesystem.type must be one of ext4, xfs, btrfs, got "zfs"'
+
+  - it: should fail when projectQuotaSupport is set with non-xfs type for instanceVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.instanceVolumes:
+        - nameSuffix: scratch
+          diskSelector: "disk.model == 'scratch'"
+          filesystem:
+            type: ext4
+            projectQuotaSupport: true
+    asserts:
+      - failedTemplate:
+          errorMessage: 'instanceVolumes[].filesystem.projectQuotaSupport and xfs options are valid only for type xfs, got "ext4"'
+
   - it: should default volumeType to partition when omitted
     template: templates/talos/configtemplate.yaml
     set:
@@ -653,6 +725,78 @@ tests:
       - matchRegex:
           path: spec.template.spec.strategicPatches[1]
           pattern: 'grow: true'
+
+  - it: should emit filesystem block for additionalVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          filesystem:
+            type: xfs
+            projectQuotaSupport: true
+            xfs:
+              minAllocationGroupSize: 128MB
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'type: "xfs"'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "projectQuotaSupport: true"
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "minAllocationGroupSize: 128MB"
+
+  - it: should emit ext4 filesystem for additionalVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          filesystem:
+            type: ext4
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'type: "ext4"'
+
+  - it: should not emit filesystem block for additionalVolumes when omitted
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+    asserts:
+      - not: true
+        matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "filesystem:"
+
+  - it: should fail on invalid filesystem.type for additionalVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          filesystem:
+            type: zfs
+    asserts:
+      - failedTemplate:
+          errorMessage: 'additionalVolumes[].filesystem.type must be one of ext4, xfs, btrfs, got "zfs"'
+
+  - it: should fail when projectQuotaSupport is set with non-xfs type for additionalVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          filesystem:
+            type: ext4
+            projectQuotaSupport: true
+    asserts:
+      - failedTemplate:
+          errorMessage: 'additionalVolumes[].filesystem.projectQuotaSupport and xfs options are valid only for type xfs, got "ext4"'
 
   - it: should emit UserVolumeConfig for controlplane additionalVolumes
     template: templates/talos/controlplane.yaml
