@@ -10,9 +10,7 @@ Passes through the Talos v1.14 FilesystemSpec:
   - xfs.minAllocationGroupSize: e.g. 128MB
 
 Usage: {{ include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "instanceVolumes") | nindent 2 }}
-Returns empty string when the volume has no filesystem block. Output is built
-with printf so leading indentation survives template whitespace trimming;
-callers add the 2-space document indentation via nindent.
+Returns empty string when the volume has no filesystem block.
 */}}
 {{- define "kommodity.talos.userVolumeFilesystem" -}}
 {{- $fs := default dict (dig "filesystem" nil .vol) -}}
