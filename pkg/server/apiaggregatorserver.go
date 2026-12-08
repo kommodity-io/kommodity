@@ -2,13 +2,13 @@ package server
 
 import (
 	"context"
-	"crypto/rsa"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
@@ -37,7 +37,6 @@ import (
 	"k8s.io/kube-aggregator/pkg/controllers/autoregister"
 	controllersa "k8s.io/kubernetes/pkg/controller/serviceaccount"
 	"k8s.io/kubernetes/pkg/controlplane/controller/crdregistration"
-	"k8s.io/kubernetes/pkg/serviceaccount"
 )
 
 const (
@@ -90,7 +89,7 @@ func newAPIAggregatorServer(cfg *config.KommodityConfig,
 	codecs serializer.CodecFactory,
 	delegationTarget genericapiserver.DelegationTarget,
 	crds apiextensionsinformers.CustomResourceDefinitionInformer,
-	signingKey *rsa.PrivateKey) (*aggregatorapiserver.APIAggregator, error) {
+	signingKey *signingKeyProvider) (*aggregatorapiserver.APIAggregator, error) {
 	config, err := setupAPIAggregatorConfig(cfg, genericServerConfig, codecs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup API aggregator config: %w", err)
@@ -162,12 +161,10 @@ func newAPIAggregatorServer(cfg *config.KommodityConfig,
 		return nil, fmt.Errorf("failed to add post start hook for starting token controller: %w", err)
 	}
 
-	if signingKey != nil {
-		err = aggregatorServer.GenericAPIServer.AddPostStartHook(
-			"persist-signing-key", persistSigningKeyHook(genericServerConfig, signingKey))
-		if err != nil {
-			return nil, fmt.Errorf("failed to add post start hook for persisting signing key: %w", err)
-		}
+	err = aggregatorServer.GenericAPIServer.AddPostStartHook(
+		"ensure-signing-key", ensureSigningKeyHook(genericServerConfig, signingKey))
+	if err != nil {
+		return nil, fmt.Errorf("failed to add post start hook for ensuring signing key: %w", err)
 	}
 
 	return aggregatorServer, nil
@@ -239,6 +236,18 @@ func applyProviderResources(
 	err = providerCache.ApplyWebhookProviders(ctx, webhookURL, crt, dynamicClient)
 	if err != nil {
 		return fmt.Errorf("failed to apply all provider webhooks: %w", err)
+	}
+
+	// Kommodity's own ClusterInfo CRD rides the same hook: no conversion
+	// webhook, so it applies directly from the embedded manifest.
+	err = install.ApplyCRD(ctx, dynamicClient)
+	if err != nil {
+		return fmt.Errorf("failed to apply the ClusterInfo CRD: %w", err)
+	}
+
+	err = install.ApplyClusterInfoRBAC(ctx, dynamicClient, cfg.AuthConfig.ClusterInfoReaders)
+	if err != nil {
+		return fmt.Errorf("failed to apply the ClusterInfo RBAC: %w", err)
 	}
 
 	return nil
@@ -375,9 +384,17 @@ func startControllerManagersHook(cfg *config.KommodityConfig,
 	}
 }
 
-//nolint:lll // Not possible to shorten the signature
-func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedConfig, signingKey *rsa.PrivateKey) genericapiserver.PostStartHookFunc {
+func startTokenControllerHook(
+	genericServerConfig *genericapiserver.RecommendedConfig,
+	signingKey *signingKeyProvider,
+) genericapiserver.PostStartHookFunc {
 	return func(ctx genericapiserver.PostStartHookContext) error {
+		// Tokens must only be signed with the persisted key shared by all replicas.
+		err := signingKey.waitForKey(ctx)
+		if err != nil {
+			return err
+		}
+
 		kubeClient, err := kubernetes.NewForConfig(genericServerConfig.LoopbackClientConfig)
 		if err != nil {
 			return fmt.Errorf("failed to create kubernetes client for tokens controller: %w", err)
@@ -389,11 +406,6 @@ func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedC
 			return fmt.Errorf("failed to get serving cert from files: %w", err)
 		}
 
-		tokenGenerator, err := serviceaccount.JWTTokenGenerator(serviceaccount.LegacyIssuer, signingKey)
-		if err != nil {
-			return fmt.Errorf("failed to build token generator: %w", err)
-		}
-
 		tokenController, err := controllersa.NewTokensController(
 			genericServerConfig.SharedInformerFactory.Core().V1().ServiceAccounts(),
 			genericServerConfig.SharedInformerFactory.Core().V1().Secrets(),
@@ -401,7 +413,7 @@ func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedC
 			controllersa.TokensControllerOptions{
 				ServiceAccountResync: retryInterval,
 				SecretResync:         retryInterval,
-				TokenGenerator:       tokenGenerator,
+				TokenGenerator:       signingKey,
 				RootCA:               cert,
 			})
 		if err != nil {
@@ -421,30 +433,22 @@ func startTokenControllerHook(genericServerConfig *genericapiserver.RecommendedC
 	}
 }
 
-// persistSigningKeyHook persists the in-memory signing key to a Kubernetes Secret.
+// ensureSigningKeyHook loads the persisted signing key, creating it only if none exists yet,
+// and primes the signing key provider with it. An existing key is never overwritten, so
+// restarts and additional replicas keep using the key that signed the existing tokens.
 // This runs after the server is listening, so the loopback client can connect.
-func persistSigningKeyHook(
+func ensureSigningKeyHook(
 	genericServerConfig *genericapiserver.RecommendedConfig,
-	signingKey *rsa.PrivateKey,
+	signingKey *signingKeyProvider,
 ) genericapiserver.PostStartHookFunc {
 	return func(ctx genericapiserver.PostStartHookContext) error {
 		kubeClient, err := kubernetes.NewForConfig(genericServerConfig.LoopbackClientConfig)
 		if err != nil {
-			return fmt.Errorf("failed to create kubernetes client for persisting signing key: %w", err)
+			return fmt.Errorf("failed to create kubernetes client for ensuring signing key: %w", err)
 		}
 
-		// Ensure namespace exists (may race with bootstrap-required-resources hook)
-		err = ensureKommodityNamespace(ctx, kubeClient.CoreV1())
-		if err != nil {
-			return err
-		}
-
-		err = persistSigningKey(ctx, kubeClient.CoreV1(), signingKey, true)
-		if err != nil {
-			return fmt.Errorf("failed to persist signing key: %w", err)
-		}
-
-		return nil
+		// Namespace creation may race with the bootstrap-required-resources hook.
+		return ensureSigningKey(ctx, kubeClient.CoreV1(), signingKey)
 	}
 }
 
@@ -453,10 +457,18 @@ func waitForProviderCRDsAreEstablished(ctx context.Context,
 	providerCache *provider.Cache) error {
 	logger := logging.FromContext(ctx)
 
+	// The ClusterInfo CRD is applied by the same apply-crds hook, whose
+	// post-start hooks run concurrently with this one — the controller
+	// manager's ClusterInfo informer fails its initial sync unless the wait
+	// also covers k8s.kommodity.io.
+	clusterInfoGroupKinds := install.ClusterInfoGroupKinds()
+
 	validator := validatingResources{
-		providerGroupResources: providerCache.GetProviderGroupResources(),
-		providerGroups:         slices.Collect(maps.Keys(providerCache.GetProviderGroupResources())),
+		providerGroupResources: maps.Clone(providerCache.GetProviderGroupResources()),
+		providerGroups:         nil,
 	}
+	maps.Copy(validator.providerGroupResources, clusterInfoGroupKinds)
+	validator.providerGroups = slices.Collect(maps.Keys(validator.providerGroupResources))
 
 	logger.Info("Waiting for CRD discovery", zap.Strings("apiGroups", validator.providerGroups))
 

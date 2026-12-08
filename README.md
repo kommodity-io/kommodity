@@ -73,33 +73,37 @@ A single `kommodity` binary that combines:
 
 ## Quick Start
 
-### Prerequisites
-
-A recent version of Go (we recommend [gvm][gvm]):
-
-```bash
-gvm install go1.27.3 -B
-gvm use go1.27.3 --default
-```
-
 ### Run It Locally
 
 ```bash
 git clone https://github.com/kommodity-io/kommodity
 cd kommodity
 
-# Boot PostgreSQL + Caddy, run code generation
-make setup
-
-# Run Kommodity
-make run
+# Boot PostgreSQL + Caddy, build and run Kommodity in Docker
+make compose-up
 ```
+
+Kommodity runs as a compose service.
 
 Then point `kubectl` at it:
 
 ```bash
 kubectl --kubeconfig kommodity.yaml api-resources
 kubectl --kubeconfig kommodity.yaml create -f examples/namespace.yaml
+```
+
+Run several isolated stacks in parallel by overriding the compose project name and
+the Caddy entry-point port:
+
+```bash
+make compose-up COMPOSE_PROJECT_NAME=kommodity2 CADDY_HOST_PORT=5444
+```
+
+Tear down the compose stack :
+
+```bash
+make compose-down     # add COMPOSE_PROJECT_NAME=<name> to pick one
+make compose-down-all # tear down every compose stack started from this repo
 ```
 
 ---
@@ -316,12 +320,22 @@ current-context: kommodity
 
 ## Development
 
+### Prerequisites
+
+A recent version of Go (we recommend [gvm][gvm]):
+
+```bash
+gvm install go1.27.3 -B
+gvm use go1.27.3 --default
+```
+
 ### Useful Make Targets
 
 ```bash
 make build                            # binary in bin/
-make run                              # run locally against the docker-compose stack
-make teardown                         # tear down the docker-compose stack
+make compose-up                       # build and run Kommodity in Docker (with PostgreSQL + Caddy)
+make compose-down                     # tear down the compose stack (COMPOSE_PROJECT_NAME=<name> to pick one)
+make compose-down-all                 # tear down every compose stack started from this repo
 make run-kubevirt-integration-test    # deploy a workload cluster on local KubeVirt
 make run-scaleway-integration-test    # deploy a workload cluster on Scaleway (costs $$)
 make run-hetzner-integration-test     # deploy a workload cluster on Hetzner Cloud (costs $$)
@@ -410,32 +424,32 @@ Kommodity is configured via environment variables.
 
 The default audit policy is [`pkg/server/audit-policy.yaml`](pkg/server/audit-policy.yaml).
 
-| Variable                                           | Description                                                       | Default                                                      |
-| -------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------ |
-| `KOMMODITY_PORT`                                   | Port for the Kommodity server                                     | `5000`                                                       |
-| `KOMMODITY_BASE_URL`                               | Base URL for the Kommodity server                                 | `http://localhost:5000`                                      |
-| `KOMMODITY_INSTANCE_NAME`                          | Instance name used in kubeconfig                                  | `kommodity`                                                  |
-| `KOMMODITY_DB_URI`                                 | PostgreSQL connection URI                                         | (none)                                                       |
-| `KOMMODITY_DEVELOPMENT_MODE`                       | Enable development mode                                           | `false`                                                      |
-| `KOMMODITY_INSECURE_DISABLE_AUTHENTICATION`        | Disable authentication for local development                      | `false`                                                      |
-| `KOMMODITY_ADMIN_GROUP`                            | Group name granted cluster-admin equivalence                      | (none)                                                       |
-| `KOMMODITY_OIDC_ISSUER_URL`                        | OIDC issuer URL                                                   | (none)                                                       |
-| `KOMMODITY_OIDC_CLIENT_ID`                         | OIDC client ID                                                    | (none)                                                       |
-| `KOMMODITY_OIDC_USERNAME_CLAIM`                    | OIDC claim used for the username                                  | `email`                                                      |
-| `KOMMODITY_OIDC_GROUPS_CLAIM`                      | OIDC claim used for groups                                        | `groups`                                                     |
-| `KOMMODITY_INFRASTRUCTURE_PROVIDERS`               | Comma-separated providers to enable                               | all                                                          |
-| `KOMMODITY_ATTESTATION_NONCE_TTL`                  | TTL for attestation nonces (e.g. `5m`, `1h`)                      | `5m`                                                         |
-| `KOMMODITY_AUDIT_POLICY_FILE_PATH`                 | Path to a custom Kubernetes audit policy file                     | embedded [`audit-policy.yaml`](pkg/server/audit-policy.yaml) |
-| `KOMMODITY_AUDIT_ENABLED`                          | Enable audit logging                                              | `false`                                                      |
-| `KOMMODITY_TALOS_PROXY_ENABLED`                    | Enable the HTTP CONNECT Talos gRPC proxy                          | `true`                                                       |
-| `KOMMODITY_TALOS_PROXY_PORT`                       | Local listen port for the proxy                                   | `15050`                                                      |
-| `KOMMODITY_TALOS_PROXY_NAMESPACE`                  | Namespace of the talos-cluster-proxy service in workload clusters | `talos-cluster-proxy`                                        |
-| `KOMMODITY_TALOS_PROXY_SERVICE_NAME`               | Name of the talos-cluster-proxy service                           | `talos-cluster-proxy`                                        |
-| `KOMMODITY_TALOS_PROXY_IDLE_TIMEOUT`               | Idle timeout before unused tunnels are closed                     | `1m`                                                         |
-| `KOMMODITY_GARBAGE_COLLECTOR_ENABLED`              | Enable the embedded garbage collector                             | `true`                                                       |
-| `KOMMODITY_GARBAGE_COLLECTOR_WORKERS`              | Number of garbage collector workers                               | `5`                                                          |
-| `KOMMODITY_GARBAGE_COLLECTOR_SYNC_PERIOD`          | Resync period for the garbage collector                           | `30s`                                                        |
-| `KOMMODITY_GARBAGE_COLLECTOR_INITIAL_SYNC_TIMEOUT` | Timeout waiting for initial informer sync                         | `60s`                                                        |
+| Variable                                           | Description                                                             | Default                                                      |
+| -------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `KOMMODITY_PORT`                                   | Port for the Kommodity server                                           | `5000`                                                       |
+| `KOMMODITY_BASE_URL`                               | Base URL for the Kommodity server                                       | `http://localhost:5000`                                      |
+| `KOMMODITY_INSTANCE_NAME`                          | Instance name used in kubeconfig                                        | `kommodity`                                                  |
+| `KOMMODITY_DB_URI`                                 | PostgreSQL connection URI                                               | (none)                                                       |
+| `KOMMODITY_DEVELOPMENT_MODE`                       | Development mode: web UI serves admin kubeconfigs for workload clusters | `false`                                                      |
+| `KOMMODITY_INSECURE_DISABLE_AUTHENTICATION`        | Disable authentication for local development                            | `false`                                                      |
+| `KOMMODITY_ADMIN_GROUP`                            | Group name granted cluster-admin equivalence                            | (none)                                                       |
+| `KOMMODITY_OIDC_ISSUER_URL`                        | OIDC issuer URL                                                         | (none)                                                       |
+| `KOMMODITY_OIDC_CLIENT_ID`                         | OIDC client ID                                                          | (none)                                                       |
+| `KOMMODITY_OIDC_USERNAME_CLAIM`                    | OIDC claim used for the username                                        | `email`                                                      |
+| `KOMMODITY_OIDC_GROUPS_CLAIM`                      | OIDC claim used for groups                                              | `groups`                                                     |
+| `KOMMODITY_INFRASTRUCTURE_PROVIDERS`               | Comma-separated providers to enable                                     | all                                                          |
+| `KOMMODITY_ATTESTATION_NONCE_TTL`                  | TTL for attestation nonces (e.g. `5m`, `1h`)                            | `5m`                                                         |
+| `KOMMODITY_AUDIT_POLICY_FILE_PATH`                 | Path to a custom Kubernetes audit policy file                           | embedded [`audit-policy.yaml`](pkg/server/audit-policy.yaml) |
+| `KOMMODITY_AUDIT_ENABLED`                          | Enable audit logging                                                    | `false`                                                      |
+| `KOMMODITY_TALOS_PROXY_ENABLED`                    | Enable the HTTP CONNECT Talos gRPC proxy                                | `true`                                                       |
+| `KOMMODITY_TALOS_PROXY_PORT`                       | Local listen port for the proxy                                         | `15050`                                                      |
+| `KOMMODITY_TALOS_PROXY_NAMESPACE`                  | Namespace of the talos-cluster-proxy service in workload clusters       | `talos-cluster-proxy`                                        |
+| `KOMMODITY_TALOS_PROXY_SERVICE_NAME`               | Name of the talos-cluster-proxy service                                 | `talos-cluster-proxy`                                        |
+| `KOMMODITY_TALOS_PROXY_IDLE_TIMEOUT`               | Idle timeout before unused tunnels are closed                           | `1m`                                                         |
+| `KOMMODITY_GARBAGE_COLLECTOR_ENABLED`              | Enable the embedded garbage collector                                   | `true`                                                       |
+| `KOMMODITY_GARBAGE_COLLECTOR_WORKERS`              | Number of garbage collector workers                                     | `5`                                                          |
+| `KOMMODITY_GARBAGE_COLLECTOR_SYNC_PERIOD`          | Resync period for the garbage collector                                 | `30s`                                                        |
+| `KOMMODITY_GARBAGE_COLLECTOR_INITIAL_SYNC_TIMEOUT` | Timeout waiting for initial informer sync                               | `60s`                                                        |
 
 Provider settings are managed in
 [`pkg/provider/providers.yaml`](pkg/provider/providers.yaml): name, repository,

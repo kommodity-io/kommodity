@@ -2,13 +2,13 @@ package server
 
 import (
 	"context"
-	"crypto/rsa"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
+	libkapiauth "github.com/kommodity-io/kommodity/pkg/libkapi/auth"
 	"github.com/kommodity-io/kommodity/pkg/storage/selfsubjectaccessreviews"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,12 +19,14 @@ import (
 	"k8s.io/apiserver/pkg/authentication/user"
 	auth "k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apiserver/pkg/authorization/authorizerfactory"
+	authzunion "k8s.io/apiserver/pkg/authorization/union"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	oidc "k8s.io/apiserver/plugin/pkg/authenticator/token/oidc"
 	"k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	restclient "k8s.io/client-go/rest"
 	"k8s.io/kubernetes/pkg/serviceaccount"
+	upstreamrbac "k8s.io/kubernetes/plugin/pkg/auth/authorizer/rbac"
 )
 
 const (
@@ -152,26 +154,27 @@ func (a adminAuthorizer) Authorize(_ context.Context, attrs auth.Attributes) (au
 }
 
 // NewSelfSubjectAccessReviewREST creates a new REST storage for SelfSubjectAccessReview.
-func NewSelfSubjectAccessReviewREST(cfg *config.KommodityConfig) *selfsubjectaccessreviews.SelfSubjectAccessReviewREST {
+func NewSelfSubjectAccessReviewREST(authorizer auth.Authorizer) *selfsubjectaccessreviews.SelfSubjectAccessReviewREST {
 	return &selfsubjectaccessreviews.SelfSubjectAccessReviewREST{
-		Authorizer: adminAuthorizer{cfg: cfg},
+		Authorizer: authorizer,
 	}
 }
 
 //nolint:funlen
 func applyAuth(ctx context.Context, cfg *config.KommodityConfig,
-	config *genericapiserver.RecommendedConfig, signingKey *rsa.PrivateKey) error {
+	config *genericapiserver.RecommendedConfig, signingKey serviceaccount.PublicKeysGetter,
+) (*libkapiauth.RBACListerSource, error) {
 	if !cfg.AuthConfig.Apply {
 		config.Authentication.Authenticator = authunion.New(anonymousReqAuth{})
 		config.Authorization.Authorizer = authorizerfactory.NewAlwaysAllowAuthorizer()
 
-		return nil
+		return &libkapiauth.RBACListerSource{}, nil
 	}
 
-	// Set up ServiceAccount token authenticator using the in-memory signing key
+	// Set up ServiceAccount token authenticator using the persisted signing key
 	saAuthenticator, err := setupServiceAccountAuth(config, signingKey)
 	if err != nil {
-		return fmt.Errorf("failed to setup serviceaccount authenticator: %w", err)
+		return nil, fmt.Errorf("failed to setup serviceaccount authenticator: %w", err)
 	}
 
 	bearerSA := bearertoken.New(saAuthenticator)
@@ -211,7 +214,7 @@ func applyAuth(ctx context.Context, cfg *config.KommodityConfig,
 			SupportedSigningAlgs: []string{"RS256"},
 		})
 		if err != nil {
-			return fmt.Errorf("failed to setup oidc authenticator: %w", err)
+			return nil, fmt.Errorf("failed to setup oidc authenticator: %w", err)
 		}
 
 		bearerOIDC := bearertoken.New(oidcAuth)
@@ -223,27 +226,26 @@ func applyAuth(ctx context.Context, cfg *config.KommodityConfig,
 	// Always add anonymous authenticator as fallback
 	authenticators = append(authenticators, anonymousReqAuth{})
 
-	config.Authorization.Authorizer = &adminAuthorizer{
-		cfg: cfg,
-	}
+	// Real RBAC first (purely additive — never a terminal deny), the
+	// admin-group authorizer as the fallback: a ClusterRoleBinding grants
+	// scoped access without admin. The listers are installed after the
+	// shared informer factory exists; until then RBAC reads as no-match.
+	rbacSource := &libkapiauth.RBACListerSource{}
+	rbacAuthorizer := upstreamrbac.New(rbacSource, rbacSource, rbacSource, rbacSource)
+
+	config.Authorization.Authorizer = authzunion.New(rbacAuthorizer, &adminAuthorizer{cfg: cfg})
 
 	config.Authentication.Authenticator = authunion.New(authenticators...)
 
-	return nil
+	return rbacSource, nil
 }
 
 // setupServiceAccountAuth creates a ServiceAccount token authenticator using the provided signing key.
 // It validates that the ServiceAccount and Secret referenced in the token actually exist in Kommodity.
-// The signing key is generated in-memory and persisted to a Secret by a PostStartHook.
+// The public keys are looked up on every request, so a regenerated signing key takes effect immediately.
 func setupServiceAccountAuth(
-	config *genericapiserver.RecommendedConfig, signingKey *rsa.PrivateKey,
+	config *genericapiserver.RecommendedConfig, keysGetter serviceaccount.PublicKeysGetter,
 ) (authenticator.Token, error) {
-	// Create a static public keys getter for the authenticator
-	keysGetter, err := serviceaccount.StaticPublicKeysGetter([]any{&signingKey.PublicKey})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create static public keys getter: %w", err)
-	}
-
 	// Create a ServiceAccount token getter to validate SA and Secret exist in Kommodity
 	saGetter, err := newServiceAccountTokenGetter(config.LoopbackClientConfig)
 	if err != nil {

@@ -359,13 +359,12 @@ kommodity:
     #     status: "False"
     #     timeout: 300s
 
-    #   # Optional: additional data disks. When nameSuffix is set, a Talos
-    #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. Optional diskSelector overrides the
-    #   # auto-generated size-based CEL selector.
+    #   # Optional: additional data disks. 
     #   additionalVolumes:
-    #     - nameSuffix: data
-    #       size: 100
+    #     - size: 100
+    #       # nameSuffix: data           # optional - if added, a UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>
+    #       # volumeType: partition      # optional — "disk" or "partition"
+    #       # diskSelector: <REPLACE-ME> # optional - defaults to "!system_disk && disk.size > (size-1)u * GB"
 
     # raidArrays:
     #   # Linux MD (software RAID) arrays. Emits RAIDArrayConfig
@@ -450,13 +449,12 @@ kommodity:
     #       status: "False"
     #       timeout: 300s
 
-    #   # Optional: additional data disks. When nameSuffix is set, a Talos
-    #   # UserVolumeConfig is emitted so Talos formats (xfs) and mounts
-    #   # at /var/mnt/<nameSuffix>. Optional diskSelector overrides the
-    #   # auto-generated size-based CEL selector.
+    #   # Optional: additional data disks. 
     #   additionalVolumes:
-    #     - nameSuffix: data
-    #       size: 100
+    #     - size: 100
+    #       # nameSuffix: data           # optional - if added, a UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>
+    #       # volumeType: partition      # optional — "disk" or "partition"
+    #       # diskSelector: <REPLACE-ME> # optional - defaults to "!system_disk && disk.size > (size-1)u * GB"
 
     #   # Instance-local disks (see kommodity.controlplane.instanceVolumes above)
     #   instanceVolumes:

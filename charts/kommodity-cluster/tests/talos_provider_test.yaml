@@ -740,6 +740,18 @@ tests:
       - matchRegex:
           path: spec.template.spec.strategicPatches[3]
           pattern: 'system_disk == false && disk.size > 99u \* GB'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'volumeType: "partition"'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: '!system_disk && disk.size > 99u \* GB'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'minSize: 99GB'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'grow: true'
 
   - it: should emit UserVolumeConfig for controlplane additionalVolumes
     template: templates/talos/controlplane.yaml
@@ -834,6 +846,58 @@ tests:
       - matchRegex:
           path: spec.template.spec.strategicPatches[4]
           pattern: 'disk.size > 199u \* GB'
+
+  - it: should honor volumeType disk override with stable selector
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          volumeType: disk
+          diskSelector: "'/dev/disk/by-id/scsi-0SCW_sbs_volume-uuid' in disk.symlinks"
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: 'volumeType: "disk"'
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "scsi-0SCW_sbs_volume-uuid"
+      - not: true
+        matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "minSize"
+
+  - it: should fail on invalid volumeType for additionalVolumes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          volumeType: directory
+    asserts:
+      - failedTemplate:
+          errorMessage: 'additionalVolumes[].volumeType must be one of disk, partition, got "directory"'
+
+  - it: should fail when volumeType disk has no explicit diskSelector
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          size: 100
+          volumeType: disk
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalVolumes[].diskSelector is required for volumeType disk (Talos rejects class selectors like system_disk for disk volumes; use a stable per-device selector: WWN/serial/persistent path)"
+
+  - it: should fail when partition volume has custom diskSelector but no size
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - nameSuffix: data
+          diskSelector: "disk.model == 'scratch'"
+    asserts:
+      - failedTemplate:
+          errorMessage: "additionalVolumes[].size is required for volumeType partition (used for minSize, with headroom for GPT/MBR overhead)"
 
   - it: should not emit UserVolumeConfig when additionalVolumes is unset
     template: templates/talos/configtemplate.yaml

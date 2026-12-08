@@ -37,6 +37,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/k3s-io/kine v1.14.2
 	github.com/kommodity-io/cluster-api-provider-bringyourowntalos v0.12.0
+	github.com/kommodity-io/kommodity/apis v0.0.0
 	github.com/scaleway/cluster-api-provider-scaleway v0.1.7
 	github.com/siderolabs/cluster-api-bootstrap-provider-talos v0.6.13
 	github.com/siderolabs/cluster-api-control-plane-provider-talos v0.5.14
@@ -45,10 +46,12 @@ require (
 	github.com/sirupsen/logrus v1.10.2
 	github.com/stretchr/testify v1.12.1
 	github.com/syself/cluster-api-provider-hetzner v1.1.0-alpha.4
+	go.etcd.io/etcd/api/v3 v3.6.4
 	go.etcd.io/etcd/client/v3 v3.6.4
 	go.uber.org/zap v1.28.0
 	golang.org/x/time v0.15.0
 	google.golang.org/grpc v1.83.2
+	gopkg.in/square/go-jose.v2 v2.6.0
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/api v0.32.7
 	k8s.io/apiextensions-apiserver v0.32.7
@@ -493,7 +496,6 @@ require (
 	gopkg.in/go-jose/go-jose.v2 v2.6.3 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
-	gopkg.in/square/go-jose.v2 v2.6.0 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gotest.tools/v3 v3.5.2 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
@@ -519,3 +521,5 @@ require (
 	sigs.k8s.io/kustomize/kyaml v0.20.1 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 )
+
+replace github.com/kommodity-io/kommodity/apis => ./apis

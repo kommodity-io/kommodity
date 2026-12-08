@@ -281,6 +281,120 @@ tests:
       - isNull:
           path: spec.template.spec.virtualMachineTemplate.spec.template.spec.domain.devices.interfaces[0].masquerade
         documentIndex: 0
+  - it: should default volumeAccessModes to ReadWriteOnce on all DataVolumes
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteOnce
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteOnce
+        documentIndex: 1
+  - it: should set volumeAccessModes from provider.kubevirt.volumeAccessModes on all DataVolumes
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes:
+        - ReadWriteMany
+      kommodity.nodepools.default.additionalVolumes:
+        - size: 50
+    asserts:
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[0].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[1].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 1
+  - it: should override accessModes per additionalVolume
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.nodepools.default.additionalVolumes:
+        - size: 50
+          accessModes:
+            - ReadWriteMany
+        - size: 100
+    asserts:
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[1].spec.pvc.accessModes
+          value:
+            - ReadWriteMany
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.virtualMachineTemplate.spec.dataVolumeTemplates[2].spec.pvc.accessModes
+          value:
+            - ReadWriteOnce
+        documentIndex: 1
+  - it: should roll template name hash when volumeAccessModes is non-default
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes:
+        - ReadWriteMany
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: ^test-cluster-controlplane-[a-f0-9]{6}
+        documentIndex: 0
+      - matchRegex:
+          path: metadata.name
+          pattern: ^test-cluster-worker-default-[a-f0-9]{6}
+        documentIndex: 1
+      - notEqual:
+          path: metadata.name
+          value: test-cluster-controlplane-e3e749
+        documentIndex: 0
+      - notEqual:
+          path: metadata.name
+          value: test-cluster-worker-default-0db629
+        documentIndex: 1
+  - it: should not roll template name hash when volumeAccessModes is default
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes:
+        - ReadWriteOnce
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-cluster-controlplane-50c9f1
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: test-cluster-worker-default-a31be7
+        documentIndex: 1
+  - it: should fail when volumeAccessModes is not a list
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes:
+        mode: ReadWriteMany
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.provider.kubevirt.volumeAccessModes: must be a list of access modes'
+  - it: should fail when volumeAccessModes is empty
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes: []
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.provider.kubevirt.volumeAccessModes: must not be empty'
+  - it: should fail on invalid volumeAccessModes value
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    set:
+      kommodity.provider.kubevirt.volumeAccessModes:
+        - ReadWriteTwice
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.provider.kubevirt.volumeAccessModes: invalid access mode "ReadWriteTwice"; valid values: ReadWriteOnce, ReadOnlyMany, ReadWriteMany'
   - it: should not render dnsPolicy or dnsConfig when network.cluster.dns is unset
     template: templates/provider/kubevirt/machinetemplate.yaml
     set:
