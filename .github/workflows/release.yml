@@ -103,7 +103,7 @@ jobs:
           set -eou pipefail
           version="${{ steps.semantic.outputs.git-tag }}"
           if [[ -z "$version" ]]; then
-            version="$(git describe --tags --always)"
+            version="$(git describe --tags --always --match 'v[0-9]*')"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
