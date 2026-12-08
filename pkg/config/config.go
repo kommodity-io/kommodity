@@ -28,6 +28,7 @@ const (
 	envOIDCClientID                       = "KOMMODITY_OIDC_CLIENT_ID"
 	envOIDCUsernameClaim                  = "KOMMODITY_OIDC_USERNAME_CLAIM"
 	envOIDCGroupsClaim                    = "KOMMODITY_OIDC_GROUPS_CLAIM"
+	envClusterInfoReaders                 = "KOMMODITY_CLUSTER_INFO_READERS"
 	envDatabaseURI                        = "KOMMODITY_DB_URI"
 	envAttestationNonceTTL                = "KOMMODITY_ATTESTATION_NONCE_TTL"
 	envDevelopmentMode                    = "KOMMODITY_DEVELOPMENT_MODE"
@@ -140,6 +141,10 @@ type AuthConfig struct {
 	Apply      bool
 	OIDCConfig *OIDCConfig
 	AdminGroup string
+	// ClusterInfoReaders are the identities granted read-only access to the
+	// ClusterInfo resource via a ClusterRoleBinding, comma-separated in the
+	// KOMMODITY_CLUSTER_INFO_READERS env var.
+	ClusterInfoReaders []string
 }
 
 // AttestationConfig holds the attestation configuration settings for the Kommodity API server.
@@ -206,9 +211,10 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		AuditPolicyFilePath: getAuditPolicyFilePath(ctx),
 		AuditEnabled:        getAuditEnabled(ctx),
 		AuthConfig: &AuthConfig{
-			Apply:      apply,
-			OIDCConfig: oidcConfig,
-			AdminGroup: adminGroup,
+			Apply:               apply,
+			OIDCConfig:          oidcConfig,
+			AdminGroup:          adminGroup,
+			ClusterInfoReaders:  getClusterInfoReaders(),
 		},
 		ClientConfig:            &ClientConfig{},
 		TalosProxyConfig:        talosProxyConfig,
@@ -419,6 +425,23 @@ func getOIDCConfig(ctx context.Context) *OIDCConfig {
 		UsernameClaim: usernameClaim,
 		GroupsClaim:   groupsClaim,
 	}
+}
+
+func getClusterInfoReaders() []string {
+	raw := strings.TrimSpace(os.Getenv(envClusterInfoReaders))
+	if raw == "" {
+		return nil
+	}
+
+	readers := make([]string, 0, strings.Count(raw, ",")+1)
+
+	for reader := range strings.SplitSeq(raw, ",") {
+		if reader = strings.TrimSpace(reader); reader != "" {
+			readers = append(readers, reader)
+		}
+	}
+
+	return readers
 }
 
 func getAdminGroup() (string, error) {

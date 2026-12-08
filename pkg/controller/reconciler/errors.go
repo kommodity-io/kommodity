@@ -5,6 +5,10 @@ import "errors"
 var (
 	// ErrUnsupportedProvider is returned when an infrastructure provider is not supported.
 	ErrUnsupportedProvider = errors.New("infrastructure provider is not supported")
+	// ErrNoCurrentContext is returned when a kubeconfig has no current context.
+	ErrNoCurrentContext = errors.New("kubeconfig has no current context")
+	// ErrNoClusterInKubeConfig is returned when the kubeconfig's current context points to a missing cluster.
+	ErrNoClusterInKubeConfig = errors.New("kubeconfig cluster not found")
 	// ErrValueNotFoundInSecret is returned when a value is not found in a secret.
 	ErrValueNotFoundInSecret = errors.New("value not found in secret")
 	// ErrValueNotFoundInConfigMap is returned when a value is not found in a configmap.
