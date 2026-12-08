@@ -72,7 +72,7 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
     grow: true
 {{- end }}
 {{- if $fs }}
-{{- include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "additionalVolumes") -}}
+{{- include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "additionalVolumes") | nindent 2 -}}
 {{- end }}
 {{- if $kmsEndpoint }}
   encryption:
