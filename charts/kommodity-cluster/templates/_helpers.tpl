@@ -281,6 +281,12 @@ are immutable and access modes are baked into each DataVolume. */ -}}
 {{- end -}}
 {{- end -}}
 {{- if and (hasKey . "isControlPlane") .isControlPlane -}}
+{{- /* instanceVolumes feed the controlplane machine config (UserVolumeConfig
+     patches), not infra machine templates; machineSpecsHash is the controlplane's
+     only name hash, so without this they would not roll it. */ -}}
+{{- with (dig "instanceVolumes" "" .poolValues) -}}
+	{{- $_ := set $data "instanceVolumes" . -}}
+{{- end -}}
 {{- $inlineManifests := include "kommodity.inlineManifests" (dict "addons" .root.Values.kommodity.addons "extraSecrets" .root.Values.kommodity.extraSecrets "root" .root) | trim -}}
 {{- if not (empty $inlineManifests) -}}
 {{- $_ := set $data "inlineManifests" $inlineManifests -}}
