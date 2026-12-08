@@ -322,19 +322,12 @@ kommodity:
     #     status: "False"
     #     timeout: 300s
 
-    #   # Optional: additional data disks. With nameSuffix, a Talos
-    #   # UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>.
-    #   # volumeType "partition" (default): fills the disk, minSize = size-1
-    #   # (GPT/MBR headroom), grow: true on disk resize, size required.
-    #   # volumeType "disk": whole device, requires a stable per-device
-    #   # diskSelector (WWN/serial/persistent path) — Talos rejects class
-    #   # selectors like system_disk for disk volumes.
-    #   # Optional diskSelector overrides the auto-generated
-    #   # !system_disk && disk.size > (size-1)u * GB.
+    #   # Optional: additional data disks. 
     #   additionalVolumes:
-    #     - nameSuffix: data
-    #       size: 100
-    #       # volumeType: partition  # optional — "disk" or "partition"
+    #     - size: 100
+    #       # nameSuffix: data           # optional - if added, a UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>
+    #       # volumeType: partition      # optional — "disk" or "partition"
+    #       # diskSelector: <REPLACE-ME> # optional - defaults to "!system_disk && disk.size > (size-1)u * GB"
 
     # raidArrays:
     #   # Linux MD (software RAID) arrays. Emits RAIDArrayConfig
