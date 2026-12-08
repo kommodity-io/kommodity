@@ -130,6 +130,8 @@ variable "kommodity_container" {
     azure_default_credential_secret = optional(string, "")
     audit_enabled                   = optional(string, "false")
     instance_name                   = optional(string, "kommodity")
+    # OIDC usernames; with the sub claim, Entra object IDs.
+    cluster_info_readers = optional(string, "")
   })
   description = "Kommodity container configuration"
   default     = {}
