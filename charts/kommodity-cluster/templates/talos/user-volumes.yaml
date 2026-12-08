@@ -14,6 +14,13 @@ On Scaleway, nameSuffix is optional — set it to get Talos-side provisioning.
 volumeType defaults to "partition": a GPT partition labeled u-<nameSuffix>
 is created. volumeType "disk" takes over the whole device.
 
+Optional filesystem block is passed through to the Talos UserVolumeConfig:
+  filesystem:
+    type: xfs (default), ext4, or btrfs
+    projectQuotaSupport: true   # xfs only
+    xfs:
+      minAllocationGroupSize: 128MB
+
 Optional diskSelector overrides the auto-generated
 !system_disk && disk.size > (size-1)u * GB.
 
@@ -36,6 +43,7 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
 {{- if not (has $volumeType $validVolumeTypes) -}}
 {{- fail (printf "additionalVolumes[].volumeType must be one of %s, got %q" (join ", " $validVolumeTypes) $volumeType) -}}
 {{- end -}}
+{{- $fs := default dict (dig "filesystem" nil $vol) -}}
 {{- $selector := $vol.diskSelector -}}
 {{- if not $selector }}
 {{- if eq $volumeType "disk" }}
@@ -62,6 +70,9 @@ Returns empty string when additionalVolumes is not set or no entries have nameSu
 {{- if eq $volumeType "partition" }}
     minSize: {{ sub $vol.size 1 }}GB
     grow: true
+{{- end }}
+{{- if $fs }}
+{{- include "kommodity.talos.userVolumeFilesystem" (dict "vol" $vol "prefix" "additionalVolumes") -}}
 {{- end }}
 {{- if $kmsEndpoint }}
   encryption:

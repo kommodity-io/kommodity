@@ -327,6 +327,12 @@ kommodity:
     #     - size: 100
     #       # nameSuffix: data           # optional - if added, a UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>
     #       # volumeType: partition      # optional — "disk" or "partition"
+    #       # filesystem:              # optional - passed through to the UserVolumeConfig
+    #       #   type: xfs              # xfs (default), ext4, or btrfs
+    #       #   projectQuotaSupport: true   # xfs only
+    #       #   xfs:
+    #       #     minAllocationGroupSize: 128MB
+
     #       # diskSelector: <REPLACE-ME> # optional - defaults to "!system_disk && disk.size > (size-1)u * GB"
 
     # raidArrays:
@@ -348,6 +354,11 @@ kommodity:
     #     diskSelector: "disk.model == 'scratch'"  # required — CEL expression
     #     grow: true                   # optional — grow to fill disk on subsequent boots
     #     # minSize: 100GB             # optional — minimum partition size
+    #     # filesystem:              # optional - passed through to the UserVolumeConfig
+    #     #   type: xfs              # xfs (default), ext4, or btrfs
+    #     #   projectQuotaSupport: true   # xfs only
+    #     #   xfs:
+    #     #     minAllocationGroupSize: 128MB
     #     # maxSize: 200GB             # optional — maximum partition size
     #     encryption:                   # optional
     #       provider: luks2
@@ -417,12 +428,22 @@ kommodity:
     #     - size: 100
     #       # nameSuffix: data           # optional - if added, a UserVolumeConfig formats (xfs) and mounts at /var/mnt/<nameSuffix>
     #       # volumeType: partition      # optional — "disk" or "partition"
+    #       # filesystem:              # optional - passed through to the UserVolumeConfig
+    #       #   type: xfs              # xfs (default), ext4, or btrfs
+    #       #   projectQuotaSupport: true   # xfs only
+    #       #   xfs:
+    #       #     minAllocationGroupSize: 128MB
     #       # diskSelector: <REPLACE-ME> # optional - defaults to "!system_disk && disk.size > (size-1)u * GB"
 
     #   # Instance-local disks (see kommodity.controlplane.instanceVolumes above)
     #   instanceVolumes:
     #     - nameSuffix: scratch
     #       diskSelector: "disk.model == 'scratch'"
+    #       # filesystem:              # optional - passed through to the UserVolumeConfig
+    #       #   type: xfs              # xfs (default), ext4, or btrfs
+    #       #   projectQuotaSupport: true   # xfs only
+    #       #   xfs:
+    #       #     minAllocationGroupSize: 128MB
     #       grow: true
     #       encryption:
     #         provider: luks2

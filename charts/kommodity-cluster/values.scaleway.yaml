@@ -101,6 +101,9 @@ kommodity:
       #     size: 50 # size in GB
       #     type: block # optional, defaults to block (local, block, scratch)
       #     iops: 5000 # optional, only valid for block volumes (5000 or 15000)
+      #     # filesystem:
+      #     #   type: xfs              # xfs (default), ext4, or btrfs
+      #     #   projectQuotaSupport: true
       #     # diskSelector: "disk.transport == 'nvme'"
       # instanceVolumes:
       #   # Instance-local disks that exist on the VM at boot (not provisioned via
@@ -110,6 +113,9 @@ kommodity:
       #   # on a node to see available fields (model, transport, size, wwid, etc.).
       #   - nameSuffix: scratch
       #     diskSelector: "disk.model == 'scratch'"
+      #     # filesystem:
+      #     #   type: xfs              # xfs (default), ext4, or btrfs
+      #     #   projectQuotaSupport: true
       #     grow: true
       #     encryption:
       #       provider: luks2
