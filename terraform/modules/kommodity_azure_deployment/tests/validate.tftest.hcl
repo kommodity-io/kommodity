@@ -58,3 +58,52 @@ run "cluster_info_readers_reach_container_env" {
     error_message = "cluster_info_readers must reach the container as KOMMODITY_CLUSTER_INFO_READERS."
   }
 }
+
+run "liveness_probe_initial_delay_reaches_probe" {
+  command = plan
+
+  variables {
+    kommodity_container = {
+      image_version                        = "vtest"
+      liveness_probe_initial_delay_seconds = 60
+    }
+  }
+
+  assert {
+    condition     = azurerm_container_app.kommodity-app.template[0].container[0].liveness_probe[0].initial_delay == 60
+    error_message = "liveness_probe_initial_delay_seconds must set the liveness probe initial_delay."
+  }
+}
+
+run "startup_probe_defaults_applied" {
+  command = plan
+
+  variables {
+    kommodity_container = {
+      image_version = "vtest"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for p in azurerm_container_app.kommodity-app.template[0].container[0].startup_probe : true
+    ]) && length(azurerm_container_app.kommodity-app.template[0].container[0].startup_probe) == 1
+    error_message = "startup probe must be configured by default."
+  }
+}
+
+run "startup_probe_disabled" {
+  command = plan
+
+  variables {
+    kommodity_container = {
+      image_version         = "vtest"
+      startup_probe_enabled = false
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_container_app.kommodity-app.template[0].container[0].startup_probe) == 0
+    error_message = "startup_probe_enabled=false must remove the startup probe."
+  }
+}

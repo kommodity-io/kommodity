@@ -369,11 +369,22 @@ resource "azurerm_container_app" "kommodity-app" {
       }
 
       liveness_probe {
-        transport = "HTTP"
-        port      = var.kommodity_container.port
-        path      = "/livez"
+        transport     = "HTTP"
+        port          = var.kommodity_container.port
+        path          = "/livez"
+        initial_delay = var.kommodity_container.liveness_probe_initial_delay_seconds
       }
 
+      dynamic "startup_probe" {
+        for_each = var.kommodity_container.startup_probe_enabled ? [1] : []
+        content {
+          transport               = "HTTP"
+          port                    = var.kommodity_container.port
+          path                    = "/livez"
+          interval_seconds        = var.kommodity_container.startup_probe_interval_seconds
+          failure_count_threshold = var.kommodity_container.startup_probe_failure_threshold
+        }
+      }
       readiness_probe {
         transport = "HTTP"
         port      = var.kommodity_container.port
