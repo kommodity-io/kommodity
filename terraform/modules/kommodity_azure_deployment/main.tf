@@ -369,9 +369,10 @@ resource "azurerm_container_app" "kommodity-app" {
       }
 
       liveness_probe {
-        transport = "HTTP"
-        port      = var.kommodity_container.port
-        path      = "/livez"
+        transport     = "HTTP"
+        port          = var.kommodity_container.port
+        path          = "/livez"
+        initial_delay = var.kommodity_container.liveness_probe_initial_delay_seconds
       }
 
       readiness_probe {

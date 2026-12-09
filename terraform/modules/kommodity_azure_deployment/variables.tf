@@ -131,7 +131,8 @@ variable "kommodity_container" {
     audit_enabled                   = optional(string, "false")
     instance_name                   = optional(string, "kommodity")
     # OIDC usernames; with the sub claim, Entra object IDs.
-    cluster_info_readers = optional(string, "")
+    cluster_info_readers                 = optional(string, "")
+    liveness_probe_initial_delay_seconds = optional(number, 1)
   })
   description = "Kommodity container configuration"
   default     = {}
@@ -139,6 +140,11 @@ variable "kommodity_container" {
   validation {
     condition     = var.kommodity_container.instance_name == "" || (length(var.kommodity_container.instance_name) <= 63 && can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.kommodity_container.instance_name)))
     error_message = "instance_name must be a valid DNS-1123 label: lowercase alphanumeric characters or hyphens, max 63 characters."
+  }
+
+  validation {
+    condition     = var.kommodity_container.liveness_probe_initial_delay_seconds >= 0 && var.kommodity_container.liveness_probe_initial_delay_seconds <= 60
+    error_message = "liveness_probe_initial_delay_seconds must be between 0 and 60 (azurerm liveness probe initial_delay limit)."
   }
 }
 
