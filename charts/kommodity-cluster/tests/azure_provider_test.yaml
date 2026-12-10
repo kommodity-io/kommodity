@@ -332,9 +332,6 @@ tests:
           pattern: ^test-cluster-worker-default-[a-f0-9]{6}$
         documentIndex: 1
 
-  # Regression: os.disk.type renders into the immutable osDisk.storageAccountType,
-  # so changing it must roll the template name — pre-fix the hash ignored it and
-  # the sync tried to mutate the immutable AzureMachineTemplate (webhook denied).
   - it: should mint a new AzureMachineTemplate when os.disk.type changes
     template: templates/provider/azure/machinetemplate.yaml
     set:
@@ -344,8 +341,6 @@ tests:
           path: spec.template.spec.osDisk.managedDisk.storageAccountType
           value: StandardSSD_LRS
         documentIndex: 1
-      # Exact pin: differs from the Premium_LRS default hash, proving the
-      # disk type rolls the name.
       - equal:
           path: metadata.name
           value: test-cluster-worker-default-eca6b4
