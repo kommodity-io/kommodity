@@ -40,6 +40,7 @@ type config struct {
 	controllers      []Controller
 	leaderElection   *LeaderElectionConfig
 	webhook          *WebhookConfig
+	admissionPlugins []string
 	postStartHooks   []PostStartHookFunc
 	preShutdownHooks []PreShutdownHookFunc
 	systemNamespace  string
