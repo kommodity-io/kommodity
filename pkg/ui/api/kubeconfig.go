@@ -148,7 +148,9 @@ func GetClusterKubeconfigContent(
 }
 
 // GetKubeConfig returns the raw kubeconfig bytes from the cluster's
-// "<cluster>-kubeconfig" secret in the Kommodity namespace. The kubeconfig
+// "<cluster>-kubeconfig" secret in the cluster's namespace. CAPI creates the
+// secret next to the Cluster CR, and secrets are keyed by namespace in
+// storage, so it does not resolve from any other namespace. The kubeconfig
 // carries admin credentials — callers must not expose it to clients.
 func GetKubeConfig(
 	ctx context.Context,
@@ -157,7 +159,7 @@ func GetKubeConfig(
 ) ([]byte, error) {
 	secretName := clusterName + "-kubeconfig"
 
-	secretAPI := kubeClient.CoreV1().Secrets(config.KommodityNamespace)
+	secretAPI := kubeClient.CoreV1().Secrets(DefaultNamespace)
 
 	secret, err := secretAPI.Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {

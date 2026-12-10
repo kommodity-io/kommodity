@@ -34,7 +34,7 @@ func GetClusterKubeconfigBytes(
 
 	// Get kubeconfig secret
 	secretName := clusterName + "-kubeconfig"
-	secretAPI := kubeClient.CoreV1().Secrets(config.KommodityNamespace)
+	secretAPI := kubeClient.CoreV1().Secrets(DefaultNamespace)
 
 	secret, err := secretAPI.Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {
