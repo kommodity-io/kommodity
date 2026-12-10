@@ -332,6 +332,25 @@ tests:
           pattern: ^test-cluster-worker-default-[a-f0-9]{6}$
         documentIndex: 1
 
+  # Regression: os.disk.type renders into the immutable osDisk.storageAccountType,
+  # so changing it must roll the template name — pre-fix the hash ignored it and
+  # the sync tried to mutate the immutable AzureMachineTemplate (webhook denied).
+  - it: should mint a new AzureMachineTemplate when os.disk.type changes
+    template: templates/provider/azure/machinetemplate.yaml
+    set:
+      kommodity.nodepools.default.os.disk.type: StandardSSD_LRS
+    asserts:
+      - equal:
+          path: spec.template.spec.osDisk.managedDisk.storageAccountType
+          value: StandardSSD_LRS
+        documentIndex: 1
+      # Exact pin: differs from the Premium_LRS default hash, proving the
+      # disk type rolls the name.
+      - equal:
+          path: metadata.name
+          value: test-cluster-worker-default-eca6b4
+        documentIndex: 1
+
   - it: should mint a new AzureMachineTemplate when additionalVolumes change
     template: templates/provider/azure/machinetemplate.yaml
     set:
@@ -480,7 +499,7 @@ tests:
       # image while the gpu pool overrides it — proving no cross-pool leak.
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-3cc5c9
+          value: test-cluster-worker-default-ca58d7
         documentIndex: 1
       - equal:
           path: spec.template.spec.image.id
@@ -513,7 +532,7 @@ tests:
       # global image).
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-50052a
+          value: test-cluster-worker-default-0e5f8e
         documentIndex: 1
 
   # Regression (0.40): same-version identity changes must roll the name. The
@@ -559,11 +578,11 @@ tests:
         documentIndex: 2
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-24f80c
+          value: test-cluster-worker-default-676fb0
         documentIndex: 1
       - equal:
           path: metadata.name
-          value: test-cluster-worker-gpu-5cd915
+          value: test-cluster-worker-gpu-f28007
         documentIndex: 2
 
   # Regression (0.40): a pool whose talos block equals the global one must
@@ -592,7 +611,7 @@ tests:
       # input was omitted in this equality case and the name stayed frozen.
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-0dce87
+          value: test-cluster-worker-default-9e0c76
         documentIndex: 1
 
 
@@ -615,7 +634,7 @@ tests:
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: test-cluster-controlplane-9db11b
+          value: test-cluster-controlplane-6b1633
         documentIndex: 0
       - equal:
           path: spec.template.spec.image.id
@@ -623,7 +642,7 @@ tests:
         documentIndex: 1
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-bb46f8
+          value: test-cluster-worker-default-0c7e16
         documentIndex: 1
 
   - it: should require talosImageResourceGroup when only imageName is set
@@ -722,11 +741,11 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: test-cluster-controlplane-3416ca
+          value: test-cluster-controlplane-e36b42
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-3416ca
+          value: test-cluster-worker-default-e36b42
         documentIndex: 1
   - it: should change the AzureMachineTemplate name when the gallery version changes
     template: templates/provider/azure/machinetemplate.yaml
@@ -741,11 +760,11 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: test-cluster-controlplane-3d3c12
+          value: test-cluster-controlplane-46d8fc
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: test-cluster-worker-default-3d3c12
+          value: test-cluster-worker-default-46d8fc
         documentIndex: 1
   - it: should set disableExtensionOperations to true by default
     template: templates/provider/azure/machinetemplate.yaml
