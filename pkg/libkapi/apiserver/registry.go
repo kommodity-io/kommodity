@@ -5,6 +5,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -20,6 +21,7 @@ import (
 
 	"k8s.io/apiserver/pkg/authorization/authorizer"
 	appsrest "k8s.io/kubernetes/pkg/registry/apps/rest"
+	authorizationrest "k8s.io/kubernetes/pkg/registry/authorization/rest"
 	batchrest "k8s.io/kubernetes/pkg/registry/batch/rest"
 	coordinationrest "k8s.io/kubernetes/pkg/registry/coordination/rest"
 	corerest "k8s.io/kubernetes/pkg/registry/core/rest"
@@ -55,8 +57,8 @@ type StandardAPIGroup struct {
 
 // StandardAPIGroups returns the standard Kubernetes API groups
 // InstallStandardAPIGroups wires storage for: core v1, apps/v1, batch/v1,
-// rbac.authorization.k8s.io/v1, networking.k8s.io, storage.k8s.io,
-// coordination.k8s.io. Each provider comes from an upstream
+// rbac.authorization.k8s.io/v1, authorization.k8s.io/v1, networking.k8s.io,
+// storage.k8s.io, coordination.k8s.io. Each provider comes from an upstream
 // k8s.io/kubernetes/pkg/registry/<group>/rest
 // aggregator instead of hand-written REST storage (see the PRD's "Reusing
 // upstream registry storage" section). That upstream code is built against
@@ -66,8 +68,9 @@ type StandardAPIGroup struct {
 //
 // authz is threaded in from the same instance SetupAPIServerConfig assigns to
 // genericServerConfig.Authorization.Authorizer, so the rbac.authorization.k8s.io
-// group's bootstrap-roles behavior agrees with the server's actual authorizer
-// instead of independently constructing its own default.
+// group's bootstrap-roles behavior and the authorization.k8s.io access reviews
+// agree with the server's actual authorizer instead of independently
+// constructing their own default.
 func StandardAPIGroups(authz authorizer.Authorizer) []StandardAPIGroup {
 	return []StandardAPIGroup{
 		{
@@ -79,6 +82,10 @@ func StandardAPIGroups(authz authorizer.Authorizer) []StandardAPIGroup {
 		{
 			displayName: "rbac.authorization.k8s.io", groupName: rbacv1.GroupName,
 			provider: rbacrest.RESTStorageProvider{Authorizer: authz},
+		},
+		{
+			displayName: "authorization.k8s.io", groupName: authorizationv1.GroupName,
+			provider: authorizationrest.RESTStorageProvider{Authorizer: authz, RuleResolver: ruleResolverFor(authz)},
 		},
 		{displayName: "networking.k8s.io", groupName: networkingv1.GroupName, provider: networkingrest.RESTStorageProvider{}},
 		{displayName: "storage.k8s.io", groupName: storagev1.GroupName, provider: storagerest.RESTStorageProvider{}},
