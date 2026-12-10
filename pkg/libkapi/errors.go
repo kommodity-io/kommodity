@@ -54,6 +54,9 @@ var (
 	// ErrUnsupportedAdmissionPlugin is returned when WithAdmissionPlugins is
 	// passed a plugin other than the AdmissionPlugin* constants.
 	ErrUnsupportedAdmissionPlugin = errors.New("unsupported admission plugin")
+	// ErrPostStartHooksPending is the /readyz failure reason while
+	// WithPostStartHook functions are still running.
+	ErrPostStartHooksPending = errors.New("post-start hooks have not completed")
 	// ErrAuditWriterRequired is returned when WithAudit is called with a nil Writer.
 	ErrAuditWriterRequired = errors.New("audit writer is required when using WithAudit")
 	// ErrInvalidAuditPolicy is returned when WithAudit's Policy isn't a valid,
