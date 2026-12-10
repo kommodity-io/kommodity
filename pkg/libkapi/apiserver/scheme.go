@@ -20,6 +20,8 @@ import (
 	// in place rather than maintaining a separate copy. See the PRD's
 	// "legacyscheme global singleton" risk note.
 	"k8s.io/kubernetes/pkg/api/legacyscheme"
+	// Registers admissionregistration.k8s.io/v1 types (ValidatingWebhookConfiguration, ...) into legacyscheme.Scheme.
+	_ "k8s.io/kubernetes/pkg/apis/admissionregistration/install"
 	// Registers apps/v1 types (Deployment, StatefulSet, ...) into legacyscheme.Scheme.
 	_ "k8s.io/kubernetes/pkg/apis/apps/install"
 	// Registers authorization.k8s.io/v1 types (SelfSubjectAccessReview, ...) into legacyscheme.Scheme.
