@@ -101,10 +101,8 @@ spec:
       {{- if not (empty $mergedPatch) }}
 {{ $mergedPatch | nindent 6 }}
       {{- end }}
-      {{- if $.Values.kommodity.kms.enabled }}
-      {{- /* VolumeConfig for disk encryption (Talos v1.12+) */ -}}
-{{- include "kommodity.talos.volumeEncryption" (dict "endpoint" $.Values.kommodity.kms.endpoint) | nindent 6 }}
-      {{- end }}
+      {{- /* VolumeConfig for STATE/EPHEMERAL provisioning and optional KMS disk encryption */ -}}
+{{- include "kommodity.talos.volumeConfig" (dict "endpoint" $.Values.kommodity.kms.endpoint "kmsEnabled" $.Values.kommodity.kms.enabled) | nindent 6 }}
       {{- if $.Values.kommodity.controlplane.instanceVolumes }}
       {{- /* UserVolumeConfig for instance-local disks (not cloud-provisioned) */ -}}
 {{- include "kommodity.talos.instanceVolumes" (dict "instanceVolumes" $.Values.kommodity.controlplane.instanceVolumes "kmsEndpoint" $kmsEndpoint "kmsEnabled" $.Values.kommodity.kms.enabled) | nindent 6 }}
