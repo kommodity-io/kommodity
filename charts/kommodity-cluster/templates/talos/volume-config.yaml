@@ -1,10 +1,6 @@
 {{/*
 VolumeConfig documents for STATE/EPHEMERAL provisioning.
-EPHEMERAL is always emitted: Talos rejects a machine config without an install
-disk or EPHEMERAL/STATE provisioning ("either install disk or diskSelector
-should be defined").
-KMS disk encryption (STATE and EPHEMERAL) is emitted only when kommodity.kms.enabled.
-See: https://docs.siderolabs.com/talos/v1.12/reference/configuration/block/volumeconfig
+EPHEMERAL is always emitted.
 */}}
 {{- define "kommodity.talos.volumeConfig" -}}
 {{- $kmsEnabled := .kmsEnabled -}}
