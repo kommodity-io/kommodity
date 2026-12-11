@@ -1,10 +1,12 @@
 {{/*
-VolumeConfig  documents for KMS disk encryption.
-These are used as strategic patches in TalosConfigTemplate and TalosControlPlane.
-See: https://docs.siderolabs.com/talos/v1.12/reference/configuration/block/volumeconfig
+VolumeConfig documents for STATE/EPHEMERAL provisioning.
+EPHEMERAL is always emitted.
 */}}
-{{- define "kommodity.talos.volumeEncryption" -}}
-{{- $endpoint := required "kommodity.kms.endpoint is required when kms is enabled" .endpoint -}}
+{{- define "kommodity.talos.volumeConfig" -}}
+{{- $kmsEnabled := .kmsEnabled -}}
+{{- $endpoint := "" -}}
+{{- if $kmsEnabled }}{{- $endpoint = required "kommodity.kms.endpoint is required when kommodity.kms.enabled" .endpoint -}}{{- end -}}
+{{- if $kmsEnabled }}
 - |
   apiVersion: v1alpha1
   kind: VolumeConfig
@@ -16,6 +18,7 @@ See: https://docs.siderolabs.com/talos/v1.12/reference/configuration/block/volum
       - slot: 0
         kms:
           endpoint: {{ $endpoint | quote }}
+{{- end }}
 - |
   apiVersion: v1alpha1
   kind: VolumeConfig
@@ -23,10 +26,12 @@ See: https://docs.siderolabs.com/talos/v1.12/reference/configuration/block/volum
   provisioning:
     diskSelector:
       match: 'system_disk'
+{{- if $kmsEnabled }}
   encryption:
     provider: luks2
     keys:
       - slot: 0
         kms:
           endpoint: {{ $endpoint | quote }}
+{{- end }}
 {{- end -}}
