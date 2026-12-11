@@ -272,6 +272,7 @@ are immutable and access modes are baked into each DataVolume. */ -}}
 {{- /* `provider.azure:` with no value is valid YAML for null, which dig cannot walk. */ -}}
 {{- $azure := dig "azure" (dict) .allValues.kommodity.provider | default (dict) -}}
 {{- $_ := set $data "azureImageIdentity" (list (dig "marketplace" "version" "" $talos) (dig "computeGallery" "version" "" $talos) (dig "id" "" $talos) (dig "talosImageResourceGroup" "" $azure)) -}}
+{{- $_ := set $data "azureDiskType" (default "Premium_LRS" (dig "os" "disk" "type" "" .poolValues)) -}}
 {{- $poolTalos := default (dict) (dig "talos" (dict) .poolValues) -}}
 {{- /* Image keys only — a pool may legitimately set only non-image talos keys (e.g. talos.version for its machine config), and hashing their unchanged global image would spuriously roll the template name. */ -}}
 {{- if or (hasKey $poolTalos "marketplace") (hasKey $poolTalos "computeGallery") (hasKey $poolTalos "id") (hasKey $poolTalos "imageName") -}}
