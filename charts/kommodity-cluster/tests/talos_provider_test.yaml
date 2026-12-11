@@ -96,6 +96,72 @@ tests:
           pattern: ^test-cluster-worker-default-[a-f0-9]{6}$
 
   # Strategic patch merging tests
+  # EPHEMERAL VolumeConfig tests
+  - it: should always emit EPHEMERAL VolumeConfig on the control plane when KMS is disabled
+    template: templates/talos/controlplane.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[1]
+          pattern: "kind: VolumeConfig"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[1]
+          pattern: "name: EPHEMERAL"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[1]
+          pattern: "match: 'system_disk'"
+      - not: true
+        matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[1]
+          pattern: "luks2"
+      - not: true
+        matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[2]
+          pattern: "name: STATE"
+
+  - it: should always emit EPHEMERAL VolumeConfig for workers when KMS is disabled
+    template: templates/talos/configtemplate.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "kind: VolumeConfig"
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "name: EPHEMERAL"
+      - matchRegex:
+          path: spec.template.spec.strategicPatches[1]
+          pattern: "match: 'system_disk'"
+      - not: true
+        matchRegex:
+          path: spec.template.spec.strategicPatches[2]
+          pattern: "name: STATE"
+
+  - it: should emit EPHEMERAL VolumeConfig with STATE and encryption when KMS is enabled
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.kms.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[1]
+          pattern: "name: STATE"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[2]
+          pattern: "name: EPHEMERAL"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[2]
+          pattern: "match: 'system_disk'"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[2]
+          pattern: "provider: luks2"
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[2]
+          pattern: 'endpoint: "https://kms.example.com"'
+
   - it: should merge global and nodepool strategic patches
     template: templates/talos/configtemplate.yaml
     set:
