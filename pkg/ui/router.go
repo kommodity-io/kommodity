@@ -265,7 +265,18 @@ func (r *Router) handleClusterHealth(writer http.ResponseWriter, req *http.Reque
 		return
 	}
 
-	kubeconfigBytes, err := api.GetClusterKubeconfigBytes(ctx, r.cfg, clusterName)
+	kubeClient, err := r.getKubeClient()
+	if err != nil {
+		r.logger.Warn("failed to create kubernetes client for health check",
+			zap.String("cluster", clusterName),
+			zap.Error(err),
+		)
+		http.Error(writer, "Unable to retrieve cluster configuration", http.StatusInternalServerError)
+
+		return
+	}
+
+	kubeconfigBytes, err := api.GetKubeConfig(ctx, clusterName, kubeClient)
 	if err != nil {
 		r.logger.Warn("failed to get cluster kubeconfig for health check",
 			zap.String("cluster", clusterName),

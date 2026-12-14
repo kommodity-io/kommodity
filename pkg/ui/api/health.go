@@ -6,10 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/kommodity-io/kommodity/pkg/config"
 	"go.uber.org/zap"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -18,35 +15,6 @@ import (
 type ClusterHealthResponse struct {
 	Healthy bool   `json:"healthy"`
 	Reason  string `json:"reason,omitempty"`
-}
-
-// GetClusterKubeconfigBytes retrieves the raw kubeconfig bytes for a cluster.
-func GetClusterKubeconfigBytes(
-	ctx context.Context,
-	cfg *config.KommodityConfig,
-	clusterName string,
-) ([]byte, error) {
-	// Create Kubernetes client
-	kubeClient, err := kubernetes.NewForConfig(cfg.ClientConfig.LoopbackClientConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create kubernetes client: %w", err)
-	}
-
-	// Get kubeconfig secret
-	secretName := clusterName + "-kubeconfig"
-	secretAPI := kubeClient.CoreV1().Secrets(DefaultNamespace)
-
-	secret, err := secretAPI.Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get kubeconfig secret: %w", err)
-	}
-
-	kubeconfigBytes, ok := secret.Data["value"]
-	if !ok || kubeconfigBytes == nil {
-		return nil, fmt.Errorf("%w: %s", ErrKubeConfigSecretIsEmpty, secretName)
-	}
-
-	return kubeconfigBytes, nil
 }
 
 // CheckClusterLivez checks the /livez endpoint of a cluster.
