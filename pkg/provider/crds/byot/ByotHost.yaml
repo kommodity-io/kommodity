@@ -92,6 +92,26 @@ spec:
                   x-kubernetes-validations:
                     - message: publicIP is immutable
                       rule: self == oldSelf
+                wipeDevicesOnRelease:
+                  description: |-
+                    WipeDevicesOnRelease lists extra block devices (e.g. /dev/md1) block-wiped
+                    by Talos reset on host release, in addition to the always-wiped STATE and
+                    EPHEMERAL. Hardware policy, machine-side immutable; empty = current behavior.
+                  items:
+                    description: WipeDevice is one block device to wipe when its host is released.
+                    properties:
+                      path:
+                        description: path is the block device path (e.g. /dev/md1, /dev/nvme2n1).
+                        pattern: ^/dev/.+
+                        type: string
+                    required:
+                      - path
+                    type: object
+                  maxItems: 32
+                  type: array
+                  x-kubernetes-list-map-keys:
+                    - path
+                  x-kubernetes-list-type: map
               required:
                 - publicIP
               type: object
