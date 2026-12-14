@@ -1,4 +1,4 @@
-package api //nolint:testpackage // exercises unexported OIDC extraction internals.
+package api // exercises unexported OIDC extraction internals.
 
 import (
 	"testing"
