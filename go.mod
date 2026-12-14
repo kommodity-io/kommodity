@@ -22,6 +22,11 @@ replace k8s.io/cri-client => k8s.io/cri-client v0.32.6
 // latest version that still has it.
 replace go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp => go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.64.0
 
+// golangci-lint v2.15.0 pulls otelgrpc v0.70.0, which removed
+// UnaryClientInterceptor/StreamClientInterceptor (used by
+// k8s.io/apiserver@v0.32.7). Pin to the latest version that still has them.
+replace go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc => go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.60.0
+
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.18.2
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.11.0
@@ -37,8 +42,8 @@ require (
 	github.com/kommodity-io/cluster-api-provider-bringyourowntalos v0.13.0
 	github.com/kommodity-io/kommodity/apis v0.0.0
 	github.com/scaleway/cluster-api-provider-scaleway v0.1.7
-	github.com/siderolabs/cluster-api-bootstrap-provider-talos v0.6.12
-	github.com/siderolabs/cluster-api-control-plane-provider-talos v0.5.13
+	github.com/siderolabs/cluster-api-bootstrap-provider-talos v0.6.13
+	github.com/siderolabs/cluster-api-control-plane-provider-talos v0.5.14
 	github.com/siderolabs/kms-client v0.1.0
 	github.com/siderolabs/talos/pkg/machinery v1.14.5
 	github.com/sirupsen/logrus v1.10.2
