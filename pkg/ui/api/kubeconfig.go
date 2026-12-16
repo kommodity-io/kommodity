@@ -197,10 +197,8 @@ func getOIDCConfigFromCluster(
 		}
 	}
 
-	// Client-side kubelogin flags (e.g. --oidc-extra-scope=...) are not apiserver
-	// flags, so they cannot travel via the machine config. They are rendered by the
-	// chart into a Secret in the management cluster (named "<clusterName>-oidc-client")
-	// and read here.
+	// Client-side kubelogin flags are rendered by the chart into a Secret named
+	// "<clusterName>-oidc-client" in the management cluster and read here.
 	clientExtraFlags, err := getOIDCClientExtraFlags(ctx, clusterName, namespace, kubeClient)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get OIDC client extra flags: %w", err)

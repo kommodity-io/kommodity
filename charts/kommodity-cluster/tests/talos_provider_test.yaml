@@ -1515,11 +1515,9 @@ tests:
           path: spec.template.spec.strategicPatches[2]
           pattern: "kind: EnvironmentConfig"
 
-  # List-kind tests (one document per list item, order preserved; the
-  # apiVersion/kind envelope is injected per item).
-  # Worker strategicPatches baseline with the scaleway test values:
-  # [0] EnvironmentConfig (seeded), [1] KubeNodeConfig (seeded pool
-  # labels/annotations), [2] KubeletConfig (map kind), [3]+ list-kind docs.
+  # List-kind tests (one doc per item, order preserved; envelope injected per item).
+  # Worker strategicPatches baseline (scaleway values): [0] EnvironmentConfig, [1]
+  # KubeNodeConfig, [2] KubeletConfig, [3]+ list-kind docs.
   - it: should emit one KernelModuleConfig per list item with order preserved
     template: templates/talos/configtemplate.yaml
     set:

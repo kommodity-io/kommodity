@@ -180,10 +180,8 @@ Any values that should trigger a new Talos config template when changed should b
 */}}
 {{- define "kommodity-cluster.talosConfigHash" -}}
 {{- $data := dict -}}
-{{- /* Global and pool patches are hashed separately: merging them into one
-     dict would replace per-name map entries wholesale, silently dropping
-     global entries (e.g. KernelModuleConfig modules, registry hosts) the
-     renderer retains — a change to those would then not roll the workers. */ -}}
+{{- /* Hashed separately: one dict would drop per-name map entries the renderer
+     retains, so changes would not roll the workers. */ -}}
 {{- if and .allValues.kommodity.global.machineConfig (gt (len .allValues.kommodity.global.machineConfig) 0) -}}
 {{- $_ := set $data "globalMachineConfig" (deepCopy .allValues.kommodity.global.machineConfig) -}}
 {{- end -}}
@@ -318,35 +316,13 @@ strategicPatches "- |" list item.
 {{- end -}}
 
 {{/*
-Build merged machine config for strategicPatches (Talos v1.14 multi-doc kinds).
-Each returned block is one YAML document as a "- |" list item. Returns empty
-string if nothing to emit.
-
-machineConfig keys are dispatched purely by the shape of their value — no
-kind registry, so any current or future Talos document kind works without
-chart changes:
-  - map: one standalone document of that kind; the apiVersion: v1alpha1 /
-    kind: <Key> envelope is injected around the map's fields. Global and
-    nodepool/control-plane maps deep-merge (nodepool wins per field).
-  - list: one standalone document per item, emitted in the user's list
-    order, contents passed through verbatim. Lists are never merged across
-    scopes: a nodepool list replaces the global list wholesale, mirroring
-    Helm's own values-merge semantics. Duplicate names within a kind are
-    rejected by Talos at apply time, not at render time.
-  - machine / cluster: fixed fragment keys; deep-merged across scopes into
-    one v1alpha1 strategic patch, emitted verbatim as the escape hatch for
-    fields with no document kind.
-  - anything else (string, number): fails rendering with the key named.
-
-Built-in documents (EnvironmentConfig LOG_LEVEL, KubeNodeConfig pool
-labels/annotations/taints, KubeAuthenticationConfig OIDC + anonymous policy,
-KubeFlannelCNIConfig/KubeProxyConfig disable documents) are seeded first,
-then user patches overlay them; they accept maps only. Seeded
-control-plane-only documents (auth, CNI/proxy disable) emit on control
-planes only; user-supplied keys of any kind are never gated — the chart
-renders them on workers too and Talos validates at apply time.
-extraDocuments is a raw multi-doc YAML string split on --- and appended
-verbatim.
+Build merged machine config for strategicPatches (Talos v1.14 multi-doc kinds);
+one "- |" list item per YAML document, empty string if nothing to emit.
+Keys dispatch by value shape: map = one document (envelope injected, scopes
+deep-merge), list = one document per item verbatim (nodepool list replaces
+the global list), machine/cluster = deep-merged v1alpha1 patch, else fail.
+Seeded built-ins accept maps only and user keys emit on workers too; Talos
+validates at apply time. extraDocuments YAML is split on --- and appended verbatim.
 */}}
 {{- define "kommodity-cluster.mergedMachineConfig" -}}
 {{- /* Seeded built-in documents; emission rule at the seededDocs loop below. */ -}}
@@ -428,11 +404,8 @@ verbatim.
 {{- end -}}
 {{- end -}}
 
-{{- /* Worker-safe seeded kinds (EnvironmentConfig LOG_LEVEL, KubeNodeConfig
-     pool labels/taints) are valid on worker configs: seeded content emits
-     everywhere. The remaining seeded kinds are control-plane-only: user
-     keys emit everywhere (Talos validates at apply time), seeded-only
-     content on control planes only. */ -}}
+{{- /* Worker-safe seeded kinds (EnvironmentConfig, KubeNodeConfig) emit everywhere;
+     other seeded kinds are control-plane-only. User keys always emit. */ -}}
 {{- $workerSafeSeededKinds := dict "EnvironmentConfig" true "KubeNodeConfig" true -}}
 {{- range $kind := keys $seededDocs | sortAlpha -}}
 {{- $seeded := index $seededDocs $kind -}}
@@ -451,11 +424,8 @@ verbatim.
 {{- $_ := mustMergeOverwrite $doc (deepCopy (index $userDocs $kind)) -}}
 {{ include "kommodity-cluster.docListItem" (dict "doc" $doc) }}
 {{- end -}}
-{{- /* List kinds: one document per item in the user's order. The
-     apiVersion/kind envelope is injected the same way as map kinds
-     (bare items like {name: nvidia} are full documents only by virtue
-     of their key); explicit item fields win, so an item carrying its
-     own apiVersion/kind still controls them. */ -}}
+{{- /* List kinds: one document per item in the user's order; envelope injected
+     like map kinds, but an item's own apiVersion/kind fields win. */ -}}
 {{- range $kind := keys $listDocs | sortAlpha -}}
 {{- range $item := index $listDocs $kind -}}
 {{- $doc := dict "apiVersion" "v1alpha1" "kind" $kind -}}
@@ -466,11 +436,8 @@ verbatim.
 {{- if gt (len (keys $merged)) 0 -}}
 {{ include "kommodity-cluster.docListItem" (dict "doc" $merged) }}
 {{- end -}}
-{{- /* extraDocuments: raw multi-doc YAML appended verbatim. Split on
-     document separators (--- plus optional comment, trailing whitespace,
-     CRLF) so each document lands in its own patch item; content between
-     separators is preserved byte-for-byte, only its trailing newlines are
-     dropped (block scalar chomping adds them back). */ -}}
+{{- /* extraDocuments: raw multi-doc YAML split on --- (plus optional comment,
+     CRLF) into per-document patch items; content kept byte-for-byte. */ -}}
 {{- with $extraDocs -}}
 {{- range $doc := (regexSplit `(?:\r?\n|^)---(?:[ \t]+[^\r\n]*)?\r?\n` . -1) -}}
 {{- if (trim $doc) -}}

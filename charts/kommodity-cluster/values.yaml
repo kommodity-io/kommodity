@@ -271,52 +271,12 @@ kommodity:
 
   global:
     # Configurations applied to all nodepools and controlplanes in the cluster
-    # Talos v1.14 machine configuration (https://docs.siderolabs.com/talos/v1.14/getting-started/what's-new-in-talos#kubernetes-multi-document-configuration).
-    # Seeded built-ins keep their built-in behavior: EnvironmentConfig
-    # (kommodity.logLevel is added as LOG_LEVEL), KubeNodeConfig (pool
-    # labels/annotations/taints), KubeAuthenticationConfig (OIDC + anonymous
-    # policy), KubeFlannelCNIConfig/KubeProxyConfig (disable documents).
-    # They accept maps only; a list fails rendering.
-    # User-supplied document kinds are never control-plane-gated: the chart
-    # renders them on workers too and Talos validates at apply time.
-    # Each machineConfig key is dispatched by the shape of its value — no
-    # kind registry, any Talos document kind works:
-    #  - map: one standalone document of that kind; the apiVersion/kind
-    #    envelope is injected around the map's fields. Global and
-    #    nodepool/controlplane maps deep-merge (nodepool wins per field).
-    #  - list: one standalone document per item, in your list order,
-    #    with the apiVersion/kind envelope injected around each item
-    #    (set "name" and all other fields inside each item yourself; an
-    #    item carrying its own apiVersion/kind wins).
-    #  - machine / cluster: v1alpha1 strategic patch fragment,
-    #    deep-merged across scopes, emitted verbatim as escape hatch for
-    #    fields with no document kind.
-    #  - anything else (string, number): fails rendering.
-    # extraDocuments is a raw multi-doc
-    # YAML string split on document separators (--- line, optional trailing
-    # comment) and appended verbatim, one patch item per document.
+    # Talos v1.14 machine configuration, dispatched by value shape: map/list kinds
+    # become Talos documents (one doc per list item), machine/cluster are v1alpha1
+    # fragments; extraDocuments is raw multi-doc YAML appended verbatim.
     # Example:
     #   machineConfig:
-    #     EnvironmentConfig:       # map kind: envelope injected, merged
-    #       variables:
-    #         MY_VAR: my-value
-    #     KubeletConfig:
-    #       extraArgs:
-    #         max-pods: "200"
-    #     KernelModuleConfig:      # list kind: one doc per item
-    #       - name: br_netfilter
-    #       - name: nvidia
-    #         parameters: ["NVreg_EnableS0ixStreamingBER=0"]
-    #     RegistryMirrorConfig:    # list kind
-    #       - name: registry.internal
-    #         endpoints:
-    #           - https://registry.internal/v2
-    #     SysctlConfig:            # map kind
-    #       sysctls:
-    #         fs.file-max: "131072"
-    #     cluster:                 # v1alpha1 fragment escape hatch
-    #       externalCloudProvider:
-    #         enabled: true
+    #     KernelModuleConfig: [{name: br_netfilter}, {name: nvidia}]
     machineConfig: {}
 
   controlplane:
