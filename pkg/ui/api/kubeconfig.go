@@ -187,13 +187,11 @@ func getOIDCConfigFromCluster(
 		return nil, fmt.Errorf("failed to get machine config: %w", err)
 	}
 
-	// Extract OIDC settings from cluster.apiServer.extraArgs
-	if provider.Cluster() == nil || provider.Cluster().APIServer() == nil {
-		return nil, ErrOIDCNotConfigured
-	}
-
-	extraArgs := provider.Cluster().APIServer().ExtraArgs()
-	if extraArgs == nil {
+	// Extract OIDC settings from cluster.apiServer.extraArgs.
+	// machinery v1.14 moved the apiserver config from ClusterConfig
+	// to the K8sAPIServerConfig k8s bridge.
+	extraArgs := provider.K8sAPIServerConfig().ExtraArgs()
+	if len(extraArgs) == 0 {
 		return nil, ErrOIDCNotConfigured
 	}
 
