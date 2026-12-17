@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
@@ -27,6 +31,9 @@ const (
 	// signingKeyCacheAgeMaxSeconds is how long callers may cache the public keys. The key can
 	// change at runtime when the signing key Secret is regenerated, so callers must not cache.
 	signingKeyCacheAgeMaxSeconds = 0
+	// signingKeyProbeInterval bounds storage reads driven by untrusted tokens carrying
+	// unknown key IDs to one per interval.
+	signingKeyProbeInterval = 30 * time.Second
 )
 
 // signingKeyProvider serves the ServiceAccount signing key persisted in the
@@ -42,6 +49,8 @@ const (
 // key (for example when an informer relist delivers a recreated token Secret before the
 // regenerated signing key Secret) would stay invalid forever.
 //
+// The informer cache can miss the Secret's deletion and regeneration, so storage is cross-checked before it is trusted.
+//
 // The key is not available before the server listens (the loopback client is needed
 // to load or create the Secret), so the provider starts empty and is primed by the
 // ensure-signing-key PostStartHook. Until then it verifies no tokens; the hook gates
@@ -54,6 +63,16 @@ type signingKeyProvider struct {
 
 	current atomic.Pointer[loadedSigningKey]
 
+	// resolveMu guards the memo of the last lister-reported key resolution.
+	resolveMu     sync.Mutex
+	lastListerPEM []byte
+	lastResolved  *loadedSigningKey
+
+	// probeMu coalesces storage probes triggered by unknown key IDs.
+	probeMu      sync.Mutex
+	lastProbePEM []byte
+	lastProbeAt  time.Time
+
 	ready     chan struct{}
 	readyOnce sync.Once
 }
@@ -61,6 +80,7 @@ type signingKeyProvider struct {
 // loadedSigningKey is a parsed signing key together with the verifier and signer built from it.
 type loadedSigningKey struct {
 	keyPEM         []byte
+	keyID          string
 	keysGetter     serviceaccount.PublicKeysGetter
 	tokenGenerator serviceaccount.TokenGenerator
 }
@@ -89,6 +109,11 @@ func newLoadedSigningKey(keyPEM []byte) (*loadedSigningKey, error) {
 		return nil, fmt.Errorf("failed to parse signing key: %w", err)
 	}
 
+	keyID, err := signingKeyID(&key.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to derive signing key ID: %w", err)
+	}
+
 	keysGetter, err := serviceaccount.StaticPublicKeysGetter([]any{&key.PublicKey})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create static public keys getter: %w", err)
@@ -101,9 +126,22 @@ func newLoadedSigningKey(keyPEM []byte) (*loadedSigningKey, error) {
 
 	return &loadedSigningKey{
 		keyPEM:         keyPEM,
+		keyID:          keyID,
 		keysGetter:     keysGetter,
 		tokenGenerator: tokenGenerator,
 	}, nil
+}
+
+// signingKeyID matches the unexported serviceaccount.keyIDFromPublicKey.
+func signingKeyID(publicKey *rsa.PublicKey) (string, error) {
+	publicKeyDERBytes, err := x509.MarshalPKIXPublicKey(publicKey)
+	if err != nil {
+		return "", fmt.Errorf("failed to serialize public key to DER format: %w", err)
+	}
+
+	digest := sha256.Sum256(publicKeyDERBytes)
+
+	return base64.RawURLEncoding.EncodeToString(digest[:]), nil
 }
 
 // AddListener is a no-op: the key is re-read on every call to GetPublicKeys.
@@ -114,11 +152,18 @@ func (p *signingKeyProvider) GetCacheAgeMaxSeconds() int {
 	return signingKeyCacheAgeMaxSeconds
 }
 
-// GetPublicKeys returns the public key of the current signing key.
+// An unknown key ID is cross-checked against storage; the informer cache can miss a rotation.
 func (p *signingKeyProvider) GetPublicKeys(ctx context.Context, keyIDHint string) []serviceaccount.PublicKey {
 	loaded := p.load(ctx)
 	if loaded == nil {
 		return nil
+	}
+
+	if keyIDHint != "" && keyIDHint != loaded.keyID {
+		loaded = p.resolveUnknownKeyID(ctx, loaded, keyIDHint)
+		if loaded == nil {
+			return nil
+		}
 	}
 
 	return loaded.keysGetter.GetPublicKeys(ctx, keyIDHint)
@@ -180,15 +225,36 @@ func (p *signingKeyProvider) waitForKey(ctx context.Context) error {
 	}
 }
 
-// load returns the current signing key, refreshed from the signing key Secret when its key
-// data changed. It keeps the last known key while the Secret is missing (for example between
-// its deletion and its regeneration by the signing key reconciler) or unreadable.
-// Returns nil until the provider is primed.
+// resolveUnknownKeyID adopts the storage key for an unknown key ID, healing a cache that missed a rotation.
+func (p *signingKeyProvider) resolveUnknownKeyID(
+	ctx context.Context, loaded *loadedSigningKey, keyIDHint string,
+) *loadedSigningKey {
+	storagePEM := p.probeStorageKey(ctx)
+	if len(storagePEM) == 0 || bytes.Equal(storagePEM, loaded.keyPEM) {
+		return loaded
+	}
+
+	storage, err := p.refresh(storagePEM)
+	if err != nil {
+		logging.FromContext(ctx).Warn("Ignoring invalid signing key in storage, keeping the current key",
+			zap.String("secret", signingKeySecretName),
+			zap.String("namespace", config.KommodityNamespace),
+			zap.Error(err))
+
+		return loaded
+	}
+
+	logging.FromContext(ctx).Info("Token key ID is unknown to the current signing key, adopting the key from storage",
+		zap.String("secret", signingKeySecretName),
+		zap.String("namespace", config.KommodityNamespace),
+		zap.String("keyIDHint", keyIDHint))
+
+	return storage
+}
+
+// A change seen in the informer cache is confirmed against storage, so a stale cache cannot override a rotation.
 func (p *signingKeyProvider) load(ctx context.Context) *loadedSigningKey {
 	cached := p.current.Load()
-	if cached == nil {
-		return nil
-	}
 
 	secret, err := p.secrets.Secrets(config.KommodityNamespace).Get(signingKeySecretName)
 	if err != nil {
@@ -200,7 +266,25 @@ func (p *signingKeyProvider) load(ctx context.Context) *loadedSigningKey {
 		return cached
 	}
 
-	loaded, err := p.refresh(keyPEM)
+	if cached != nil && bytes.Equal(keyPEM, cached.keyPEM) {
+		return cached
+	}
+
+	return p.resolveListerKey(ctx, keyPEM)
+}
+
+// resolveListerKey resolves a lister-reported key against storage, publishing the winner only
+// after resolution, and memoizes the result until the lister view or the current key changes.
+func (p *signingKeyProvider) resolveListerKey(ctx context.Context, listerPEM []byte) *loadedSigningKey {
+	p.resolveMu.Lock()
+	defer p.resolveMu.Unlock()
+
+	cached := p.current.Load()
+	if p.lastResolved != nil && cached == p.lastResolved && bytes.Equal(listerPEM, p.lastListerPEM) {
+		return p.lastResolved
+	}
+
+	candidate, err := newLoadedSigningKey(listerPEM)
 	if err != nil {
 		logging.FromContext(ctx).Warn("Ignoring invalid signing key in secret, keeping the current key",
 			zap.String("secret", signingKeySecretName),
@@ -210,7 +294,76 @@ func (p *signingKeyProvider) load(ctx context.Context) *loadedSigningKey {
 		return cached
 	}
 
-	return loaded
+	resolved := candidate
+	if cached != nil {
+		resolved = p.resolveInformerChange(ctx, cached, candidate)
+	}
+
+	p.lastListerPEM = listerPEM
+	p.lastResolved = resolved
+
+	if resolved != cached {
+		p.current.CompareAndSwap(cached, resolved)
+	}
+
+	return resolved
+}
+
+// Storage wins over the informer cache, which can miss the Secret's deletion and regeneration.
+func (p *signingKeyProvider) resolveInformerChange(
+	ctx context.Context, cached, candidate *loadedSigningKey,
+) *loadedSigningKey {
+	storagePEM := p.storageKeyPEM(ctx)
+
+	switch {
+	case len(storagePEM) == 0 || bytes.Equal(storagePEM, candidate.keyPEM):
+		return candidate
+	case bytes.Equal(storagePEM, cached.keyPEM):
+		return cached
+	default:
+		loaded, err := p.refresh(storagePEM)
+		if err != nil {
+			logging.FromContext(ctx).Warn("Ignoring invalid signing key in storage, keeping the current key",
+				zap.String("secret", signingKeySecretName),
+				zap.String("namespace", config.KommodityNamespace),
+				zap.Error(err))
+
+			return candidate
+		}
+
+		logging.FromContext(ctx).Info("Informer cache is stale for the signing key, adopting the key from storage",
+			zap.String("secret", signingKeySecretName),
+			zap.String("namespace", config.KommodityNamespace))
+
+		return loaded
+	}
+}
+
+// Returns nil when the Secret is missing or unreadable, so storage never overrides on its own.
+func (p *signingKeyProvider) storageKeyPEM(ctx context.Context) []byte {
+	secret, err := p.liveSecrets.Secrets(config.KommodityNamespace).
+		Get(ctx, signingKeySecretName, metav1.GetOptions{})
+	if err != nil {
+		return nil
+	}
+
+	return secret.Data[reconciler.SigningKeyDataKey]
+}
+
+// probeStorageKey coalesces storage reads to one per interval, so untrusted tokens with
+// arbitrary key IDs cannot drive unbounded Secret reads.
+func (p *signingKeyProvider) probeStorageKey(ctx context.Context) []byte {
+	p.probeMu.Lock()
+	defer p.probeMu.Unlock()
+
+	if time.Since(p.lastProbeAt) < signingKeyProbeInterval {
+		return p.lastProbePEM
+	}
+
+	p.lastProbePEM = p.storageKeyPEM(ctx)
+	p.lastProbeAt = time.Now()
+
+	return p.lastProbePEM
 }
 
 // refresh returns the signing key for keyPEM, parsing it only if it differs from the current

@@ -92,8 +92,8 @@ func newTestReplica(t *testing.T, tracker k8stesting.ObjectTracker) *testReplica
 	require.NoError(t, err)
 
 	return &testReplica{
-		fake:   clientset,
-		client: clientset.CoreV1(),
+		fake:     clientset,
+		client:   clientset.CoreV1(),
 		provider: provider,
 		authenticator: serviceaccount.JWTTokenAuthenticator(
 			[]string{serviceaccount.LegacyIssuer}, provider, nil, validator),
@@ -328,4 +328,86 @@ func TestSigningKeyProviderSignsWithPersistedKey(t *testing.T) {
 	_, ok, err := verifier.AuthenticateToken(context.Background(), token)
 	require.NoError(t, err)
 	assert.True(t, ok, "token must be signed with the persisted key")
+}
+
+// Reproduces a replica whose cache and current key both hold the replaced key after a missed rotation.
+func TestSigningKeyProviderAdoptsStorageKeyOnUnknownKeyID(t *testing.T) {
+	t.Parallel()
+
+	staleKey, err := generateRSAPrivateKey()
+	require.NoError(t, err)
+
+	rotatedKey, err := generateRSAPrivateKey()
+	require.NoError(t, err)
+
+	staleIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	require.NoError(t, staleIndexer.Add(newSigningKeySecret(staleKey)))
+
+	liveClient := fake.NewSimpleClientset(newSigningKeySecret(rotatedKey))
+
+	provider := newSigningKeyProvider(corev1listers.NewSecretLister(staleIndexer), liveClient.CoreV1())
+	require.NoError(t, provider.setKey(staleKey))
+
+	rotated, err := newLoadedSigningKey(convertRSAKeyToPEM(rotatedKey))
+	require.NoError(t, err)
+
+	serviceAccount := corev1.ServiceAccount{
+		Name:      testTokenSAName,
+		Namespace: testTokenNamespace,
+		UID:       types.UID("test-sa-uid"),
+	}
+	secret := corev1.Secret{
+		Name:      testTokenSAName + "-token",
+		Namespace: testTokenNamespace,
+	}
+	claims, privateClaims := serviceaccount.LegacyClaims(serviceAccount, secret)
+
+	token, err := rotated.tokenGenerator.GenerateToken(context.Background(), claims, privateClaims)
+	require.NoError(t, err)
+
+	validator, err := serviceaccount.NewLegacyValidator(false, nil, nil)
+	require.NoError(t, err)
+
+	authn := serviceaccount.JWTTokenAuthenticator(
+		[]string{serviceaccount.LegacyIssuer}, provider, nil, validator)
+
+	_, ok, err := authn.AuthenticateToken(context.Background(), token)
+	require.NoError(t, err)
+	assert.True(t, ok, "token signed with the regenerated key must authenticate once storage is consulted")
+
+	loaded := provider.load(context.Background())
+	require.NotNil(t, loaded)
+	assert.Equal(t, rotated.keyPEM, loaded.keyPEM, "the adopted key must become the current key")
+	assert.Equal(t, rotated.keyPEM, provider.current.Load().keyPEM,
+		"the adopted key must be published to current, not only returned")
+	assert.Equal(t, rotated.keyPEM, provider.load(context.Background()).keyPEM,
+		"a second load must not revert to the stale informer key")
+}
+
+// A stale informer cache must not revert a rotation recorded in storage.
+func TestSigningKeyProviderStaleCacheCannotRevertRotatedKey(t *testing.T) {
+	t.Parallel()
+
+	staleKey, err := generateRSAPrivateKey()
+	require.NoError(t, err)
+
+	rotatedKey, err := generateRSAPrivateKey()
+	require.NoError(t, err)
+
+	staleIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	require.NoError(t, staleIndexer.Add(newSigningKeySecret(staleKey)))
+
+	liveClient := fake.NewSimpleClientset(newSigningKeySecret(rotatedKey))
+
+	provider := newSigningKeyProvider(corev1listers.NewSecretLister(staleIndexer), liveClient.CoreV1())
+	require.NoError(t, provider.setKey(rotatedKey))
+
+	loaded := provider.load(context.Background())
+	require.NotNil(t, loaded)
+	assert.Equal(t, convertRSAKeyToPEM(rotatedKey), loaded.keyPEM,
+		"load must keep the current key when the cache view is stale and storage confirms it")
+	assert.Equal(t, convertRSAKeyToPEM(rotatedKey), provider.current.Load().keyPEM,
+		"current must never be published with the stale informer key")
+	assert.Equal(t, convertRSAKeyToPEM(rotatedKey), provider.load(context.Background()).keyPEM,
+		"a second load must keep the rotated key")
 }
