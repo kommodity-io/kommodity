@@ -51,6 +51,9 @@ var (
 	ErrNotImplemented = errors.New("not implemented")
 	// ErrLeaderElectionIDRequired is returned when WithLeaderElection is called with an empty ID.
 	ErrLeaderElectionIDRequired = errors.New("leader election ID is required when using WithLeaderElection")
+	// ErrUnsupportedAdmissionPlugin is returned when WithAdmissionPlugins is
+	// passed a plugin other than the AdmissionPlugin* constants.
+	ErrUnsupportedAdmissionPlugin = errors.New("unsupported admission plugin")
 
 	// Garbage collector errors — see WithGarbageCollector.
 
