@@ -390,11 +390,12 @@ func oidcAudienceFromMachineConfig(machineConfigData []byte) (string, error) {
 		return "", fmt.Errorf("failed to load machine config: %w", err)
 	}
 
-	if provider.Cluster() == nil || provider.Cluster().APIServer() == nil {
+	apiServer := provider.K8sAPIServerConfig()
+	if apiServer == nil {
 		return "", nil
 	}
 
-	extraArgs := provider.Cluster().APIServer().ExtraArgs()
+	extraArgs := apiServer.ExtraArgs()
 	if extraArgs == nil {
 		return "", nil
 	}
