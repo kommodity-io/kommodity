@@ -126,8 +126,9 @@ var newMu sync.Mutex
 
 // New builds a full generic apiserver + apiextensions (CRD) server +
 // aggregation layer, wired to the standard Kubernetes API groups (core v1,
-// apps/v1, batch/v1, rbac.authorization.k8s.io/v1, networking.k8s.io,
-// storage.k8s.io) and backed by the storage configured via WithStorage, plus
+// apps/v1, batch/v1, rbac.authorization.k8s.io/v1, authorization.k8s.io/v1,
+// networking.k8s.io, storage.k8s.io, coordination.k8s.io) and backed by the
+// storage configured via WithStorage, plus
 // any caller-supplied HTTP handlers mounted alongside it. The server is not
 // started until ListenAndServe is called.
 //
