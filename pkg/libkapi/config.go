@@ -41,6 +41,7 @@ type config struct {
 	leaderElection   *LeaderElectionConfig
 	webhook          *WebhookConfig
 	admissionPlugins []string
+	audit            *auditSettings
 	postStartHooks   []PostStartHookFunc
 	preShutdownHooks []PreShutdownHookFunc
 	systemNamespace  string
