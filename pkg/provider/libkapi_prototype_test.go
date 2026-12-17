@@ -82,11 +82,10 @@ func TestProviderBootstrapOnLibkapi(t *testing.T) {
 		libkapi.WithController(probe),
 	)
 
-	// /healthz is green before libkapi even creates its webhook cert Secret,
-	// let alone runs this test's post-start hook, so wait for the hook's
-	// result - the provider CRDs being served - before reading anything it
-	// depends on. See the PRD's Phase 2 findings on readiness.
-	requireProviderResourcesDiscoverable(ctx, t, restConfig, cache.GetProviderGroupResources())
+	// startPrototypeServer waits for /readyz, like Kommodity's own probes:
+	// provider bootstrap must already be complete by then, so nothing below
+	// polls.
+	requireProviderResourcesDiscoverable(t, restConfig, cache.GetProviderGroupResources())
 
 	certPEM := loadWebhookCert(ctx, t, restConfig)
 
@@ -226,22 +225,14 @@ func (p *providerInformerProbe) SetupWithManager(mgr libkapi.Manager) error {
 	return nil
 }
 
-func requireProviderResourcesDiscoverable(
-	ctx context.Context,
-	t *testing.T,
-	restConfig *restclient.Config,
-	expected map[string][]string,
-) {
+func requireProviderResourcesDiscoverable(t *testing.T, restConfig *restclient.Config, expected map[string][]string) {
 	t.Helper()
 
 	kubeClient, err := kubernetes.NewForConfig(restConfig)
 	require.NoError(t, err)
 
-	err = wait.PollUntilContextTimeout(ctx, prototypePollInterval, prototypeTimeout, true,
-		func(context.Context) (bool, error) {
-			return providerResourcesDiscoverable(kubeClient.Discovery(), expected), nil
-		})
-	require.NoError(t, err, "not every provider group/kind became discoverable")
+	require.True(t, providerResourcesDiscoverable(kubeClient.Discovery(), expected),
+		"every provider group/kind must be discoverable once /readyz is green")
 }
 
 // assertProviderAPIServicesAvailable checks that libkapi's crdregistration
@@ -445,18 +436,18 @@ func startPrototypeServer(t *testing.T, opts ...libkapi.Option) *restclient.Conf
 		_ = server.Shutdown(shutdownCtx)
 	})
 
-	waitForHealthz(t, "http://"+addr+"/healthz", serveErr)
+	waitForReady(t, "http://"+addr+"/readyz", serveErr)
 
 	return &restclient.Config{Host: "http://" + addr}
 }
 
-func waitForHealthz(t *testing.T, url string, serveErr <-chan error) {
+func waitForReady(t *testing.T, url string, serveErr <-chan error) {
 	t.Helper()
 
 	require.Eventually(t, func() bool {
 		select {
 		case err := <-serveErr:
-			require.NoError(t, err, "server exited before becoming healthy")
+			require.NoError(t, err, "server exited before becoming ready")
 		default:
 		}
 
@@ -468,7 +459,7 @@ func waitForHealthz(t *testing.T, url string, serveErr <-chan error) {
 		_ = resp.Body.Close()
 
 		return resp.StatusCode == http.StatusOK
-	}, prototypeTimeout, prototypePollInterval, "server never became healthy")
+	}, prototypeTimeout, prototypePollInterval, "server never became ready")
 }
 
 func freePort(t *testing.T) int {
