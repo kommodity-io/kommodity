@@ -66,7 +66,6 @@ func setupAPIExtensionConfig(
 
 	crdRecommended := newDelegateConfig(genericServerConfig, codecs)
 	crdRecommended.RESTOptionsGetter = restOptionsGetter
-	crdRecommended.AdmissionControl = genericServerConfig.AdmissionControl
 
 	return &apiextensionsapiserver.Config{
 		GenericConfig: crdRecommended,

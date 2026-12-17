@@ -193,11 +193,12 @@ func setupAPIAggregatorConfig(
 	}
 }
 
-// noopServiceResolver implements aggregatorapiserver.ServiceResolver by
-// returning an error for every ResolveEndpoint call. It is never invoked
-// in libkapi because all APIServices are local (Spec.Service == nil), but
-// defends against a nil-pointer dereference if a remote APIService is ever
-// created.
+// noopServiceResolver implements aggregatorapiserver.ServiceResolver and
+// webhookutil.ServiceResolver by returning an error for every
+// ResolveEndpoint call. libkapi serves no Services, so neither a remote
+// APIService (Spec.Service != nil) nor an admission webhook addressed by
+// clientConfig.service can ever resolve; this turns either into a clear
+// error instead of a nil-pointer dereference.
 type noopServiceResolver struct{}
 
 func (noopServiceResolver) ResolveEndpoint(string, string, int32) (*url.URL, error) {
