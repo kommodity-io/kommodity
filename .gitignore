@@ -47,3 +47,6 @@ go.work
 go.work.sum
 
 .codegraph/
+
+# Container logs written by pkg/test on integration test failure.
+pkg/test/*.log
