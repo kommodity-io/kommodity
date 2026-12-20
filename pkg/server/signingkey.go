@@ -15,6 +15,7 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
 	"github.com/kommodity-io/kommodity/pkg/logging"
+	"github.com/kommodity-io/kommodity/pkg/webhookcert"
 	"go.uber.org/zap"
 	"gopkg.in/square/go-jose.v2/jwt"
 	corev1 "k8s.io/api/core/v1"
@@ -458,9 +459,9 @@ func ensureSigningKey(
 	client corev1client.CoreV1Interface,
 	provider *signingKeyProvider,
 ) error {
-	err := ensureKommodityNamespace(ctx, client)
+	err := webhookcert.EnsureKommodityNamespace(ctx, client)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to ensure the kommodity namespace: %w", err)
 	}
 
 	key, err := getOrCreateSigningKey(ctx, client)

@@ -1,8 +1,12 @@
-package server
+// Package webhookcert persists the self-signed serving certificate of Kommodity's in-process
+// webhook server, so the caBundle injected into CRDs and webhook configurations stays valid
+// across restarts.
+package webhookcert
 
 import (
 	"context"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -22,7 +26,7 @@ const (
 	// webhookServingCertSecretName is the Secret that persists the conversion/admission
 	// webhook serving certificate. The certificate is generated once and reused on every
 	// restart so the caBundle injected into the CRDs (which is persisted in the backing
-	// store) stays valid across process restarts. See getOrCreateWebhookServingCert.
+	// store) stays valid across process restarts. See GetOrCreateServingCert.
 	webhookServingCertSecretName = "webhook-serving-cert"
 	// webhookCertSerialBits is the bit size of the random certificate serial number.
 	webhookCertSerialBits = 128
@@ -32,9 +36,15 @@ const (
 	webhookCertValidity = 100 * 365 * 24 * time.Hour
 	// webhookCertBackdate offsets NotBefore into the past to tolerate clock skew.
 	webhookCertBackdate = time.Hour
+	// webhookCertKeySize is the RSA key size of the webhook serving certificate.
+	webhookCertKeySize = 4096
+	// webhookCertDNSName and webhookCertLoopbackIP are where the in-process
+	// apiserver reaches the webhook server.
+	webhookCertDNSName    = "localhost"
+	webhookCertLoopbackIP = "127.0.0.1"
 )
 
-// getOrCreateWebhookServingCert returns the PEM-encoded serving certificate and key for the
+// GetOrCreateServingCert returns the PEM-encoded serving certificate and key for the
 // in-process webhook server, persisting them in a Kubernetes Secret so they survive restarts.
 //
 // The certificate is self-signed and marked as a CA, so the same PEM serves as both the TLS
@@ -46,7 +56,7 @@ const (
 // creates the Secret, and concurrent callers fall back to reading the created Secret.
 //
 // Returns the serving certificate PEM and the private key PEM, in that order.
-func getOrCreateWebhookServingCert(
+func GetOrCreateServingCert(
 	ctx context.Context,
 	client corev1client.CoreV1Interface,
 ) ([]byte, []byte, error) {
@@ -153,7 +163,7 @@ func webhookCertDataFromSecret(secret *corev1.Secret) ([]byte, []byte, error) {
 // the loopback webhook serving certificate and as its own caBundle.
 // Returns the certificate PEM and the private key PEM, in that order.
 func generateSelfSignedWebhookCert() ([]byte, []byte, error) {
-	key, err := generateRSAPrivateKey()
+	key, err := rsa.GenerateKey(rand.Reader, webhookCertKeySize)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to generate webhook private key: %w", err)
 	}
@@ -169,9 +179,9 @@ func generateSelfSignedWebhookCert() ([]byte, []byte, error) {
 
 	template := x509.Certificate{
 		SerialNumber:          serialNumber,
-		Subject:               pkix.Name{CommonName: dnsLocalhost},
-		DNSNames:              []string{dnsLocalhost, "apiserver-loopback-client"},
-		IPAddresses:           []net.IP{net.ParseIP(loopbackBindAddress)},
+		Subject:               pkix.Name{CommonName: webhookCertDNSName},
+		DNSNames:              []string{webhookCertDNSName, "apiserver-loopback-client"},
+		IPAddresses:           []net.IP{net.ParseIP(webhookCertLoopbackIP)},
 		NotBefore:             now.Add(-webhookCertBackdate),
 		NotAfter:              now.Add(webhookCertValidity),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
@@ -186,14 +196,14 @@ func generateSelfSignedWebhookCert() ([]byte, []byte, error) {
 	}
 
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := convertRSAKeyToPEM(key)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 
 	return certPEM, keyPEM, nil
 }
 
-// ensureKommodityNamespace creates the Kommodity system namespace if it does not yet exist.
+// EnsureKommodityNamespace creates the Kommodity system namespace if it does not yet exist.
 // It tolerates a concurrent creation race with the bootstrap-required-resources hook.
-func ensureKommodityNamespace(ctx context.Context, client corev1client.CoreV1Interface) error {
+func EnsureKommodityNamespace(ctx context.Context, client corev1client.CoreV1Interface) error {
 	_, err := client.Namespaces().Create(ctx, &corev1.Namespace{
 		Name: config.KommodityNamespace,
 	}, metav1.CreateOptions{})

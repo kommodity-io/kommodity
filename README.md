@@ -423,7 +423,7 @@ connection. Drop it on any host, point it at a database, and run.
 
 Kommodity is configured via environment variables.
 
-The default audit policy is [`pkg/server/audit-policy.yaml`](pkg/server/audit-policy.yaml).
+The default audit policy is [`pkg/auditlog/audit-policy.yaml`](pkg/auditlog/audit-policy.yaml).
 
 | Variable                                           | Description                                                             | Default                                                      |
 | -------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -440,7 +440,7 @@ The default audit policy is [`pkg/server/audit-policy.yaml`](pkg/server/audit-po
 | `KOMMODITY_OIDC_GROUPS_CLAIM`                      | OIDC claim used for groups                                              | `groups`                                                     |
 | `KOMMODITY_INFRASTRUCTURE_PROVIDERS`               | Comma-separated providers to enable                                     | all                                                          |
 | `KOMMODITY_ATTESTATION_NONCE_TTL`                  | TTL for attestation nonces (e.g. `5m`, `1h`)                            | `5m`                                                         |
-| `KOMMODITY_AUDIT_POLICY_FILE_PATH`                 | Path to a custom Kubernetes audit policy file                           | embedded [`audit-policy.yaml`](pkg/server/audit-policy.yaml) |
+| `KOMMODITY_AUDIT_POLICY_FILE_PATH`                 | Path to a custom Kubernetes audit policy file                           | embedded [`audit-policy.yaml`](pkg/auditlog/audit-policy.yaml) |
 | `KOMMODITY_AUDIT_ENABLED`                          | Enable audit logging                                                    | `false`                                                      |
 | `KOMMODITY_TALOS_PROXY_ENABLED`                    | Enable the HTTP CONNECT Talos gRPC proxy                                | `true`                                                       |
 | `KOMMODITY_TALOS_PROXY_PORT`                       | Local listen port for the proxy                                         | `15050`                                                      |
