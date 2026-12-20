@@ -483,6 +483,7 @@ storage — at each group's GA version:
 - `apps/v1` — `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `ControllerRevision`
 - `batch/v1` — `Job`, `CronJob`
 - `rbac.authorization.k8s.io/v1` — `Role`, `RoleBinding`, `ClusterRole`, `ClusterRoleBinding`
+- `authorization.k8s.io/v1` — `SubjectAccessReview`, `SelfSubjectAccessReview`, `LocalSubjectAccessReview`, `SelfSubjectRulesReview`, all answered by the server's own configured authorizer (so `kubectl auth can-i` works). `SelfSubjectRulesReview` reports `incomplete: true` when that authorizer can't enumerate its own rules (e.g. `WithAdminAuthorizer`, `WithRBACAuthorizer`)
 - `networking.k8s.io/v1` — `NetworkPolicy`, `Ingress`, `IngressClass`
 - `storage.k8s.io/v1` — `StorageClass`, `VolumeAttachment`, `CSINode`, `CSIDriver`, `CSIStorageCapacity`
 - `coordination.k8s.io/v1` — `Lease` (used by `WithLeaderElection`; see [Controllers](#controllers))
@@ -492,10 +493,9 @@ and API aggregation via `kube-aggregator`.
 
 Only each group's GA version is wired; a few beta/alpha-only resources
 (for example `networking.k8s.io/v1beta1`'s `IPAddress`, `storage.k8s.io`'s
-`VolumeAttributesClass`) are not exposed. Groups beyond the seven listed
-above (`admissionregistration.k8s.io`, `authorization.k8s.io`,
-`discovery.k8s.io`, and so on) are not wired at all — a caller needing more
-would need to extend `libkapi` itself.
+`VolumeAttributesClass`) are not exposed. Groups beyond the eight listed
+above (`admissionregistration.k8s.io`, `discovery.k8s.io`, and so on) are not
+wired at all — a caller needing more would need to extend `libkapi` itself.
 
 ## Reference
 
