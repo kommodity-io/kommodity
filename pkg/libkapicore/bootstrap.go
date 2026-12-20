@@ -15,6 +15,7 @@ import (
 
 	"github.com/kommodity-io/kommodity/pkg/combinedserver"
 	"github.com/kommodity-io/kommodity/pkg/config"
+	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/kommodity-io/kommodity/pkg/kms"
 	"github.com/kommodity-io/kommodity/pkg/libkapi"
 	"github.com/kommodity-io/kommodity/pkg/logging"
@@ -58,9 +59,10 @@ func newServerFactory(ctx context.Context, cfg *config.KommodityConfig) libkapi.
 	}
 }
 
-// newBootstrapHook applies the provider CRDs and webhook configurations, and
-// waits until every provider resource is served - what pkg/server's
-// apply-crds hook and the start of its start-controller-managers hook do.
+// newBootstrapHook applies the provider CRDs and webhook configurations and
+// Kommodity's own ClusterInfo CRD and reader RBAC, and waits until all of
+// their resources are served - what pkg/server's apply-crds hook and the
+// start of its start-controller-managers hook do.
 // libkapi only reports ready, and only starts the controller manager, once
 // this returns.
 func newBootstrapHook(
@@ -96,13 +98,34 @@ func newBootstrapHook(
 			return fmt.Errorf("failed to apply provider resources: %w", err)
 		}
 
+		err = applyClusterInfo(ctx, cfg, dynamicClient)
+		if err != nil {
+			return err
+		}
+
 		return waitForProviderResources(ctx, providerCache, kubeClient.Discovery())
 	}
 }
 
-// waitForProviderResources retries the provider discovery wait on errors: a
-// failing post-start hook aborts libkapi's startup, and discovery can fail
-// transiently right after CRDs are created.
+// applyClusterInfo applies Kommodity's own ClusterInfo CRD, which has no
+// conversion webhook, and the RBAC that lets the configured readers read it.
+func applyClusterInfo(ctx context.Context, cfg *config.KommodityConfig, dynamicClient dynamic.Interface) error {
+	err := install.ApplyCRD(ctx, dynamicClient)
+	if err != nil {
+		return fmt.Errorf("failed to apply the ClusterInfo CRD: %w", err)
+	}
+
+	err = install.ApplyClusterInfoRBAC(ctx, dynamicClient, cfg.AuthConfig.ClusterInfoReaders)
+	if err != nil {
+		return fmt.Errorf("failed to apply the ClusterInfo RBAC: %w", err)
+	}
+
+	return nil
+}
+
+// waitForProviderResources retries the discovery wait for the provider and
+// ClusterInfo resources on errors: a failing post-start hook aborts libkapi's
+// startup, and discovery can fail transiently right after CRDs are created.
 func waitForProviderResources(
 	ctx context.Context,
 	providerCache *provider.Cache,
@@ -111,7 +134,7 @@ func waitForProviderResources(
 	logger := logging.FromContext(ctx)
 
 	err := wait.PollUntilContextCancel(ctx, discoveryRetryInterval, true, func(ctx context.Context) (bool, error) {
-		err := providerCache.WaitForResourcesDiscoverable(ctx, discoveryClient)
+		err := providerCache.WaitForResourcesDiscoverable(ctx, discoveryClient, install.ClusterInfoGroupKinds())
 		if err != nil {
 			logger.Info("Provider resources not discoverable yet, retrying", zap.Error(err))
 

@@ -16,6 +16,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	apiregistrationv1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
 
+	kommodityv1alpha1 "github.com/kommodity-io/kommodity/apis/v1alpha1"
 	"github.com/kommodity-io/kommodity/pkg/auditlog"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/libkapi"
@@ -102,16 +103,18 @@ func serviceAccountConfig() libkapi.ServiceAccountConfig {
 }
 
 // authorizationOptions mirrors pkg/server's applyAuth: with authentication
-// disabled every request is allowed; otherwise only the admin group,
-// system:masters, ServiceAccounts, and health checks are, and OIDC tokens are
-// accepted if an issuer is configured.
+// disabled every request is allowed. Otherwise RBAC rules are evaluated
+// first, so a RoleBinding or ClusterRoleBinding grants scoped access, with
+// the admin group, system:masters, ServiceAccounts, and health checks
+// allowed as the fallback; OIDC tokens are accepted if an issuer is
+// configured.
 func authorizationOptions(cfg *config.KommodityConfig) []libkapi.Option {
 	if !cfg.AuthConfig.Apply {
 		return nil
 	}
 
 	opts := []libkapi.Option{
-		libkapi.WithAdminAuthorizer(libkapi.AdminAuthorizerConfig{AdminGroups: cfg.AuthConfig.AdminGroup}),
+		libkapi.WithRBACAuthorizer(libkapi.RBACAuthorizerConfig{AdminGroups: cfg.AuthConfig.AdminGroup}),
 	}
 
 	oidcConfig := cfg.AuthConfig.OIDCConfig
@@ -143,7 +146,8 @@ func auditOptions(ctx context.Context, cfg *config.KommodityConfig) ([]libkapi.O
 }
 
 // newControllerScheme registers the types Kommodity's controllers work with:
-// the standard Kubernetes groups, CRDs, APIServices, and every provider.
+// the standard Kubernetes groups, CRDs, APIServices, every provider, and
+// Kommodity's own ClusterInfo.
 func newControllerScheme() (*runtime.Scheme, error) {
 	scheme := runtime.NewScheme()
 
@@ -152,6 +156,7 @@ func newControllerScheme() (*runtime.Scheme, error) {
 		apiextensionsv1.AddToScheme,
 		apiregistrationv1.AddToScheme,
 		provider.AddAllProvidersToScheme,
+		kommodityv1alpha1.AddToScheme,
 	}
 
 	for _, add := range addFuncs {
