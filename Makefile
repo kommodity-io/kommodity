@@ -143,6 +143,10 @@ setup-kind-management-cluster:
 delete-kind-management-cluster:
 	kind delete cluster --name kind-management
 
+.PHONY: run-parity-integration-test
+run-parity-integration-test: ## Runs API parity/contract tests against the running Kommodity container (requires Docker)
+	cd pkg/test && go test -run 'TestParity' -v -timeout 10m
+
 .PHONY: run-scaleway-integration-test
 run-scaleway-integration-test: ## Runs Scaleway integration tests (requires Docker)
 	cd pkg/test && go test -run TestCreateScalewayCluster -v -timeout 15m
