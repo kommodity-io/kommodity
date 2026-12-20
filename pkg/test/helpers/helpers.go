@@ -2,13 +2,13 @@
 package helpers
 
 import (
-	"strconv"
 	"context"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,14 +20,14 @@ import (
 )
 
 const (
-	postgresDefaultPort  = "5432"
-	postgresUser         = "kommodity"
-	startupTimeout       = 60 * time.Second
-	pollInterval         = 5 * time.Second
-	writeTimeout         = 15 * time.Second
-	filePermission        = 0o600
-	kindClusterName      = "kommodity-kubevirt-test"
-	scalewayTestSKU      = "DEV1-S"
+	postgresDefaultPort         = "5432"
+	postgresUser                = "kommodity"
+	startupTimeout              = 60 * time.Second
+	pollInterval                = 5 * time.Second
+	writeTimeout                = 15 * time.Second
+	filePermission              = 0o600
+	kindClusterName             = "kommodity-kubevirt-test"
+	scalewayTestSKU             = "DEV1-S"
 	helmKeyControlPlaneReplicas = "kommodity.controlplane.replicas"
 	helmKeyControlPlaneSKU      = "kommodity.controlplane.sku"
 	helmKeyNodePoolReplicas     = "kommodity.nodepools.default.replicas"
@@ -57,10 +57,10 @@ func (s ScalewayInfra) ValuesFile() string { return scalewayValuesFile }
 // Overrides returns the Helm value overrides for Scaleway testing.
 func (s ScalewayInfra) Overrides() map[string]any {
 	return map[string]any{
-		helmKeyNodePoolSKU:               scalewayTestSKU,
-		helmKeyControlPlaneSKU:           scalewayTestSKU,
+		helmKeyNodePoolSKU:                      scalewayTestSKU,
+		helmKeyControlPlaneSKU:                  scalewayTestSKU,
 		"kommodity.provider.scaleway.projectID": s.ProjectID,
-		"kommodity.network.ipv4.nodeCIDR":     nil,
+		"kommodity.network.ipv4.nodeCIDR":       nil,
 	}
 }
 
@@ -141,8 +141,8 @@ func startKommodityContainer(ctx context.Context, networkName string) (tc.Contai
 		ExposedPorts: []string{"5000/tcp"},
 		ExtraHosts:   []string{"host.docker.internal:host-gateway"},
 		Env:          env,
-		WaitingFor: wait.ForHTTP("/readyz").WithPort("5000/tcp").WithStartupTimeout(startupTimeout),
-		Started:    true,
+		WaitingFor:   wait.ForHTTP("/readyz").WithPort("5000/tcp").WithStartupTimeout(startupTimeout),
+		Started:      true,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to start Kommodity container: %w", err)
