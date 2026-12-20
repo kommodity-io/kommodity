@@ -38,8 +38,6 @@ type OIDCConfig struct {
 // WithOIDC adds an OIDC authenticator to the chain. The OIDC provider's
 // discovery document is fetched immediately from IssuerURL during option
 // application, so the context's timeout/cancellation applies.
-//
-// Mirrors pkg/server/auth.go's OIDC wiring (lines 182-221).
 func WithOIDC(oidcCfg OIDCConfig) Option {
 	return func(ctx context.Context, cfg *config) error {
 		if oidcCfg.IssuerURL == "" {

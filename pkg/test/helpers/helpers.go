@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -129,10 +128,6 @@ func startKommodityContainer(ctx context.Context, networkName string) (tc.Contai
 		"KOMMODITY_INSECURE_DISABLE_AUTHENTICATION": "true",
 		"KOMMODITY_INFRASTRUCTURE_PROVIDERS":        "kubevirt,scaleway,byot,hetzner",
 		"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
-	}
-
-	if LegacyAPIServer() {
-		env[EnvLegacyAPIServer] = strconv.FormatBool(true)
 	}
 
 	kommodity, err := tc.GenericContainer(ctx, tc.GenericContainerRequest{

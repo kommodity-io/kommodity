@@ -59,6 +59,8 @@ type Kubeconfig struct {
 const (
 	// AutoscalerConfigMapSuffix is the suffix for the ConfigMap that triggers the Autoscaler installation.
 	AutoscalerConfigMapSuffix = "-cluster-autoscaler-config"
+	// clusterNameLabel is the label key for the cluster name.
+	clusterNameLabel = "cluster.x-k8s.io/cluster-name"
 
 	// autoscalerDeploymentName is the name of the Deployment created by the cluster-autoscaler Helm chart.
 	autoscalerDeploymentName = "cluster-autoscaler"

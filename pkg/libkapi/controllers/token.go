@@ -14,7 +14,7 @@ import (
 	"k8s.io/kubernetes/pkg/serviceaccount"
 )
 
-// defaultSAResyncPeriod matches pkg/server's retryInterval (30s).
+// defaultSAResyncPeriod is how often ServiceAccounts and their token Secrets are resynced.
 const defaultSAResyncPeriod = 30 * time.Second
 
 // TokenControllerHookConfig holds the inputs needed to build the SA token

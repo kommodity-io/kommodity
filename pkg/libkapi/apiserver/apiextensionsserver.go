@@ -17,8 +17,7 @@ import (
 )
 
 // dispatchingRESTOptionsGetter routes apiextensions.k8s.io/* storage to a
-// dedicated getter (crd) and every actual custom resource to another (cr),
-// exactly like pkg/server/apiextensionsserver.go's getter of the same name.
+// dedicated getter (crd) and every actual custom resource to another (cr).
 type dispatchingRESTOptionsGetter struct {
 	crd genericregistry.RESTOptionsGetter
 	cr  genericregistry.RESTOptionsGetter

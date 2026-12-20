@@ -19,12 +19,12 @@ repository.
 
 ## Limitations
 
-`libkapi` is meant to eventually become the core that Kommodity itself runs
-on, but it isn't ready to take on that role yet. Known fundamentals to
-improve before Kommodity could adopt it:
+`libkapi` is the core Kommodity's own API server runs on (see
+`pkg/libkapicore`). Known limitations:
 
 - No TLS support — needs pluggable TLS before it can sit anywhere other than
-  behind a fully trusted network. Authentication is now supported via
+  behind a TLS-terminating proxy on a trusted network. Authentication is
+  supported via
   [options](#authentication).
 - Only each standard API group's GA version is wired (a few beta/alpha-only
   resources like `IPAddress`, `VolumeAttributesClass` aren't exposed yet) —

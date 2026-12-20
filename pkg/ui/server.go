@@ -7,23 +7,25 @@ import (
 	"io/fs"
 	"net/http"
 
-	"github.com/kommodity-io/kommodity/pkg/combinedserver"
 	"github.com/kommodity-io/kommodity/pkg/config"
+	"github.com/kommodity-io/kommodity/pkg/libkapi"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 )
 
 //go:embed public
 var publicFS embed.FS
 
-// NewHTTPMuxFactory creates a new HTTP mux factory for serving the Kommodity UI.
-func NewHTTPMuxFactory(
+// NewServerFactory mounts the Kommodity UI on the server's HTTP mux.
+func NewServerFactory(
 	ctx context.Context,
 	cfg *config.KommodityConfig,
-) combinedserver.HTTPMuxFactory {
+) libkapi.ServerFactory {
 	logger := logging.FromContext(ctx)
 	logger.Info("Initializing Kommodity UI server")
 
-	return func(mux *http.ServeMux) error {
+	return func(serverCtx *libkapi.Ctx) error {
+		mux := serverCtx.HTTPMux()
+
 		// Serve embedded UI assets
 		publicSubFS, err := fs.Sub(publicFS, "public")
 		if err != nil {
