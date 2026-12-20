@@ -1,7 +1,6 @@
-// Package libkapicore runs Kommodity's API server on pkg/libkapi instead of
-// pkg/server. It is experimental and only used when
-// config.KommodityConfig.ExperimentalLibkapiCore is set - see
-// docs/prds/0001-migrate-core-to-libkapi.md.
+// Package libkapicore runs Kommodity's API server on pkg/libkapi. It is the
+// default core; config.KommodityConfig.LegacyAPIServer selects the deprecated
+// pkg/server core instead - see docs/prds/0001-migrate-core-to-libkapi.md.
 package libkapicore
 
 import (
