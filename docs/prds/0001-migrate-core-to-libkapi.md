@@ -171,6 +171,47 @@ per `AGENTS.md`'s guidance to break large changes into smaller pieces.
    that runs both stacks side by side for a period, or a direct cutover
    validated in staging only?
 
+## Findings so far
+
+### Phase 1 — closing the `libkapi` gaps
+
+Shipped as four stacked PRs: `authorization.k8s.io/v1` access reviews,
+`admissionregistration.k8s.io/v1` webhook configurations with the webhook
+admission plugins actually enforcing them (shared with the CRD server and
+aggregator, so custom resources are covered), `WithAdmissionPlugins` for
+`NamespaceLifecycle`, and `WithAudit`.
+
+**Open question 1 is answered: `Service`/`Endpoints` are not needed.** They
+were added to `pkg/server` with the kube-aggregator (#39) for its remote
+availability controller's informers, which `libkapi` already disables.
+Nothing applies them to Kommodity's own API: no chart template, no provider
+manifest, and `pkg/talosproxy` reads Services from *workload* clusters. The
+Phase 0 parity tests for them should be dropped in Phase 3.
+
+### Phase 2 — provider bootstrap on `libkapi`
+
+The prototype (`pkg/provider/libkapi_prototype_test.go`) applies every
+embedded provider CRD (57, all providers) and webhook configuration onto a
+real `libkapi` server, using only existing extension points:
+
+| `pkg/server` mechanism | `libkapi` equivalent | Result |
+|---|---|---|
+| `crdregistration` + `autoregister` controllers | Built into `libkapi`'s aggregator | ✅ Every provider group-version gets a local, `Available` APIService |
+| `apply-crds` post-start hook (CRDs, conversion `caBundle`s, webhook configurations) | `WithPostStartHook` | ✅ All providers' CRDs served and discoverable |
+| Own persisted webhook serving cert | `WithWebhookServer`'s cert Secret, read with `LoadWebhookCertFromSecret` — created before any caller hook runs | ✅ `ReconcileConversionCABundles` re-points existing CRDs on every start, so switching to `libkapi`'s cert is safe for existing installs |
+| Wait for provider CRDs before starting controllers | Discovery wait inside the hook; `libkapi` starts the Manager only after every caller hook returns | ✅ A typed CAPI `v1beta1` `Cluster` informer syncs |
+| Separate controller scheme with all providers | `WithScheme(providerScheme)` onto `legacyscheme` | ✅ No registration conflicts |
+| Aggregated controller manager + webhook handlers | `WithController` + `mgr.GetWebhookServer().Register` | ⚠️ Phase 3 must register Kommodity's webhook handlers: webhooks are now enforced with `failurePolicy: Fail`, so without them every provider write is rejected (the prototype asserts this) |
+| `/readyz` waits for `apply-crds` (an apiserver post-start hook) | Caller `WithPostStartHook`s were not part of `/readyz` | ❌ Gap: `/readyz` reported ready while provider bootstrap was still running — fixed in the following PR |
+
+**Conclusion:** no new `libkapi` extension point is needed for provider
+bootstrap. The only gap is readiness, which is a `libkapi` fix rather than
+a new API. **Open question 3 is answered:** provider conversion and
+admission webhooks can move onto `WithWebhookServer`.
+
+For scale: the whole prototype, including server startup, runs in about
+24s on a developer machine with sqlite-backed Kine.
+
 ## Test plan for this PR
 
 - No code changes; nothing to build, lint, or test. This is a proposal
