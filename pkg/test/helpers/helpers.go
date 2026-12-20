@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,14 +20,14 @@ import (
 )
 
 const (
-	postgresDefaultPort  = "5432"
-	postgresUser         = "kommodity"
-	startupTimeout       = 60 * time.Second
-	pollInterval         = 5 * time.Second
-	writeTimeout         = 15 * time.Second
-	filePermission        = 0o600
-	kindClusterName      = "kommodity-kubevirt-test"
-	scalewayTestSKU      = "DEV1-S"
+	postgresDefaultPort         = "5432"
+	postgresUser                = "kommodity"
+	startupTimeout              = 60 * time.Second
+	pollInterval                = 5 * time.Second
+	writeTimeout                = 15 * time.Second
+	filePermission              = 0o600
+	kindClusterName             = "kommodity-kubevirt-test"
+	scalewayTestSKU             = "DEV1-S"
 	helmKeyControlPlaneReplicas = "kommodity.controlplane.replicas"
 	helmKeyControlPlaneSKU      = "kommodity.controlplane.sku"
 	helmKeyNodePoolReplicas     = "kommodity.nodepools.default.replicas"
@@ -56,10 +57,10 @@ func (s ScalewayInfra) ValuesFile() string { return scalewayValuesFile }
 // Overrides returns the Helm value overrides for Scaleway testing.
 func (s ScalewayInfra) Overrides() map[string]any {
 	return map[string]any{
-		helmKeyNodePoolSKU:               scalewayTestSKU,
-		helmKeyControlPlaneSKU:           scalewayTestSKU,
+		helmKeyNodePoolSKU:                      scalewayTestSKU,
+		helmKeyControlPlaneSKU:                  scalewayTestSKU,
 		"kommodity.provider.scaleway.projectID": s.ProjectID,
-		"kommodity.network.ipv4.nodeCIDR":     nil,
+		"kommodity.network.ipv4.nodeCIDR":       nil,
 	}
 }
 
@@ -122,20 +123,26 @@ func startPostgresContainer(ctx context.Context, networkName string) (tc.Contain
 }
 
 func startKommodityContainer(ctx context.Context, networkName string) (tc.Container, *rest.Config, error) {
+	env := map[string]string{
+		"KOMMODITY_DB_URI": "postgres://kommodity:kommodity@postgres:" +
+			postgresDefaultPort + "/kommodity?sslmode=disable",
+		"KOMMODITY_INSECURE_DISABLE_AUTHENTICATION": "true",
+		"KOMMODITY_INFRASTRUCTURE_PROVIDERS":        "kubevirt,scaleway,byot,hetzner",
+		"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
+	}
+
+	if ExperimentalLibkapiCore() {
+		env[EnvExperimentalLibkapiCore] = strconv.FormatBool(true)
+	}
+
 	kommodity, err := tc.GenericContainer(ctx, tc.GenericContainerRequest{
 		Image:        "kommodity:latest",
 		Networks:     []string{networkName},
 		ExposedPorts: []string{"5000/tcp"},
 		ExtraHosts:   []string{"host.docker.internal:host-gateway"},
-		Env: map[string]string{
-			"KOMMODITY_DB_URI": "postgres://kommodity:kommodity@postgres:" +
-				postgresDefaultPort + "/kommodity?sslmode=disable",
-			"KOMMODITY_INSECURE_DISABLE_AUTHENTICATION": "true",
-			"KOMMODITY_INFRASTRUCTURE_PROVIDERS":        "kubevirt,scaleway,byot,hetzner",
-			"KOMMODITY_KINE_URI":                        "unix:///tmp/kine.sock",
-		},
-		WaitingFor: wait.ForHTTP("/readyz").WithPort("5000/tcp").WithStartupTimeout(startupTimeout),
-		Started:    true,
+		Env:          env,
+		WaitingFor:   wait.ForHTTP("/readyz").WithPort("5000/tcp").WithStartupTimeout(startupTimeout),
+		Started:      true,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to start Kommodity container: %w", err)

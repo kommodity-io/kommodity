@@ -36,6 +36,7 @@ const (
 	envInfrastructureProviders            = "KOMMODITY_INFRASTRUCTURE_PROVIDERS"
 	envAuditPolicyFilePath                = "KOMMODITY_AUDIT_POLICY_FILE_PATH"
 	envAuditEnabled                       = "KOMMODITY_AUDIT_ENABLED"
+	envExperimentalLibkapiCore            = "KOMMODITY_EXPERIMENTAL_LIBKAPI_CORE"
 	envGarbageCollectorEnabled            = "KOMMODITY_GARBAGE_COLLECTOR_ENABLED"
 	envGarbageCollectorWorkers            = "KOMMODITY_GARBAGE_COLLECTOR_WORKERS"
 	envGarbageCollectorSyncPeriod         = "KOMMODITY_GARBAGE_COLLECTOR_SYNC_PERIOD"
@@ -72,6 +73,7 @@ const (
 	defaultGarbageCollectorInitialSyncTimeout = 60 * time.Second
 	defaultAzureDefaultCredentialSecret       = ""
 	defaultAuditEnabled                       = false
+	defaultExperimentalLibkapiCore            = false
 	// defaultAzureARMDeletionGracePeriod bounds how long the embedded ARM
 	// reconciler waits for Azure to actually delete a managed resource before it
 	// releases its finalizer. This prevents a single un-deletable resource from
@@ -86,21 +88,23 @@ const (
 
 // KommodityConfig holds the configuration settings for the Kommodity API server.
 type KommodityConfig struct {
-	InstanceName            string
-	BaseURL                 string
-	ServerPort              int
-	APIServerPort           int
-	WebhookPort             int
-	DBURI                   *url.URL
-	KineURI                 string
-	AttestationConfig       *AttestationConfig
-	AuthConfig              *AuthConfig
-	ClientConfig            *ClientConfig
-	TalosProxyConfig        *TalosProxyConfig
-	GarbageCollectorConfig  *GarbageCollectorConfig
-	AuditPolicyFilePath     string
-	AuditEnabled            bool
-	DevelopmentMode         bool
+	InstanceName           string
+	BaseURL                string
+	ServerPort             int
+	APIServerPort          int
+	WebhookPort            int
+	DBURI                  *url.URL
+	KineURI                string
+	AttestationConfig      *AttestationConfig
+	AuthConfig             *AuthConfig
+	ClientConfig           *ClientConfig
+	TalosProxyConfig       *TalosProxyConfig
+	GarbageCollectorConfig *GarbageCollectorConfig
+	AuditPolicyFilePath    string
+	AuditEnabled           bool
+	DevelopmentMode        bool
+	// ExperimentalLibkapiCore runs the API server on pkg/libkapi instead of pkg/server.
+	ExperimentalLibkapiCore bool
 	InfrastructureProviders []Provider
 	AzureConfig             *AzureConfig
 }
@@ -211,15 +215,16 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		AuditPolicyFilePath: getAuditPolicyFilePath(ctx),
 		AuditEnabled:        getAuditEnabled(ctx),
 		AuthConfig: &AuthConfig{
-			Apply:               apply,
-			OIDCConfig:          oidcConfig,
-			AdminGroup:          adminGroup,
-			ClusterInfoReaders:  getClusterInfoReaders(),
+			Apply:              apply,
+			OIDCConfig:         oidcConfig,
+			AdminGroup:         adminGroup,
+			ClusterInfoReaders: getClusterInfoReaders(),
 		},
 		ClientConfig:            &ClientConfig{},
 		TalosProxyConfig:        talosProxyConfig,
 		GarbageCollectorConfig:  garbageCollectorConfig,
 		DevelopmentMode:         developmentMode,
+		ExperimentalLibkapiCore: getExperimentalLibkapiCore(ctx),
 		InfrastructureProviders: infrastructureProviders,
 		AzureConfig:             azureConfig,
 	}, nil
@@ -860,4 +865,31 @@ func getGarbageCollectorInitialSyncTimeout(ctx context.Context) time.Duration {
 	}
 
 	return duration
+}
+
+// getExperimentalLibkapiCore reports whether to run the API server on pkg/libkapi
+// instead of pkg/server. Experimental: see docs/prds/0001-migrate-core-to-libkapi.md.
+func getExperimentalLibkapiCore(ctx context.Context) bool {
+	logger := logging.FromContext(ctx)
+
+	enabled := os.Getenv(envExperimentalLibkapiCore)
+	if enabled == "" {
+		logger.Info(configurationNotSpecified,
+			zap.String("envVar", envExperimentalLibkapiCore),
+			zap.Bool("default", defaultExperimentalLibkapiCore))
+
+		return defaultExperimentalLibkapiCore
+	}
+
+	enabledBool, err := strconv.ParseBool(enabled)
+	if err != nil {
+		logger.Info("failed to convert experimental libkapi core to boolean",
+			zap.String("envVar", envExperimentalLibkapiCore),
+			zap.String("value", enabled),
+			zap.Bool("default", defaultExperimentalLibkapiCore))
+
+		return defaultExperimentalLibkapiCore
+	}
+
+	return enabledBool
 }

@@ -2,9 +2,11 @@ package integration_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/kommodity-io/kommodity/pkg/test/helpers"
 	"github.com/stretchr/testify/require"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -13,7 +15,10 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -34,8 +39,12 @@ import (
 const (
 	parityNamespace    = "default"
 	parityWatchTimeout = 15 * time.Second
-	verbGet            = "get"
-	verbList           = "list"
+	// parityControllerTimeout covers a provider controller reconciling a new object.
+	parityControllerTimeout = 60 * time.Second
+	parityPollInterval      = 500 * time.Millisecond
+	capiClusterFinalizer    = "cluster.cluster.x-k8s.io"
+	verbGet                 = "get"
+	verbList                = "list"
 )
 
 func TestParityCoreV1ConfigMapCRUDAndWatch(t *testing.T) {
@@ -140,6 +149,7 @@ func TestParityCoreV1ServiceAccountCRUD(t *testing.T) {
 
 func TestParityCoreV1ServiceCRUD(t *testing.T) {
 	t.Parallel()
+	skipUnservedOnLibkapi(t)
 
 	client, err := kubernetes.NewForConfig(env.KommodityCfg)
 	require.NoError(t, err)
@@ -173,6 +183,7 @@ func TestParityCoreV1ServiceCRUD(t *testing.T) {
 //nolint:staticcheck // corev1.Endpoints is deprecated upstream; still served by pkg/server today.
 func TestParityCoreV1EndpointsCRUD(t *testing.T) {
 	t.Parallel()
+	skipUnservedOnLibkapi(t)
 
 	client, err := kubernetes.NewForConfig(env.KommodityCfg)
 	require.NoError(t, err)
@@ -442,5 +453,55 @@ func requireWatchEventType(t *testing.T, watcher watch.Interface, eventType watc
 		case <-timeout.C:
 			t.Fatalf("timed out waiting for a %s event for %q", eventType, name)
 		}
+	}
+}
+
+// TestParityProviderClusterLifecycle checks provider resources end to end: a
+// CAPI Cluster passes Kommodity's own provider admission webhooks on create,
+// the CAPI controller reconciles it (adding its finalizer), and deleting it
+// completes once the controller releases it. This only passes if
+// Kommodity's controller manager - webhook server included - is running.
+func TestParityProviderClusterLifecycle(t *testing.T) {
+	t.Parallel()
+
+	dynamicClient, err := dynamic.NewForConfig(env.KommodityCfg)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	clusters := dynamicClient.Resource(schema.GroupVersionResource{
+		Group: "cluster.x-k8s.io", Version: "v1beta1", Resource: "clusters",
+	}).Namespace(parityNamespace)
+
+	created, err := clusters.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "cluster.x-k8s.io/v1beta1",
+		"kind":       "Cluster",
+		"metadata":   map[string]any{"generateName": "parity-cluster-"},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err, "creating a CAPI Cluster must pass Kommodity's provider webhooks")
+
+	require.Eventually(t, func() bool {
+		cluster, err := clusters.Get(ctx, created.GetName(), metav1.GetOptions{})
+
+		return err == nil && slices.Contains(cluster.GetFinalizers(), capiClusterFinalizer)
+	}, parityControllerTimeout, parityPollInterval, "the CAPI controller never reconciled the Cluster")
+
+	err = clusters.Delete(ctx, created.GetName(), metav1.DeleteOptions{})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		_, err := clusters.Get(ctx, created.GetName(), metav1.GetOptions{})
+
+		return apierrors.IsNotFound(err)
+	}, parityControllerTimeout, parityPollInterval, "the CAPI controller never finished deleting the Cluster")
+}
+
+// skipUnservedOnLibkapi skips tests for resources the libkapi core
+// deliberately doesn't serve: Kommodity needs no Services or Endpoints of its
+// own (see the PRD's Phase 1 findings).
+func skipUnservedOnLibkapi(t *testing.T) {
+	t.Helper()
+
+	if helpers.ExperimentalLibkapiCore() {
+		t.Skip("the libkapi core serves no Services or Endpoints")
 	}
 }

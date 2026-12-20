@@ -212,6 +212,58 @@ admission webhooks can move onto `WithWebhookServer`.
 For scale: the whole prototype, including server startup, runs in about
 24s on a developer machine with sqlite-backed Kine.
 
+### Prerequisite found in Phase 3 — namespaced storage keys
+
+`pkg/storage` keyed namespaced objects without their namespace
+(`/registry/<resource>/<name>`), so same-named objects in different
+namespaces collided — a production bug in its own right — and `libkapi`,
+which uses upstream's `/registry/<resource>/<namespace>/<name>`, couldn't
+read existing data. Fixed separately against `main` (#551), with a
+one-time startup migration; this stack builds on it.
+
+### Phase 3 — cutover behind a flag
+
+`KOMMODITY_EXPERIMENTAL_LIBKAPI_CORE=true` runs the API server on
+`pkg/libkapicore` instead of `pkg/combinedserver` + `pkg/server`. The default
+is unchanged. Kine is still started by `cmd/kommodity`, so the key migration
+runs first and both cores share the same storage; switching back and forth
+on the same database was verified in both directions.
+
+It reuses everything Kommodity-specific: the UI, attestation and metadata
+endpoints and the KMS gRPC service via `WithServerFactory`; provider
+bootstrap and Kommodity's own webhook certificate via `WithPostStartHook`;
+and Kommodity's whole controller manager via `WithController`.
+`make run-parity-integration-test-libkapi` passes everything on it,
+including a new test that creates a CAPI `Cluster` through Kommodity's
+webhooks and has the CAPI controller reconcile and delete it.
+
+**Open question 2 is answered:** the internal TLS hop in `pkg/server`
+isn't load-bearing — the `libkapi` core serves everything on one plaintext
+port and passes the same tests.
+
+Known differences on the `libkapi` core:
+
+- No `Service`/`Endpoints` (see Phase 1).
+- ServiceAccount token Secrets have no `ca.crt`: there's no internal
+  serving certificate any more. Nothing in Kommodity reads it.
+- Audit events are written synchronously, as `audit.k8s.io/v1`, instead of
+  batched every 10s with the internal API version.
+- Authentication enabled with an empty admin group fails startup instead
+  of denying every request.
+- `libkapi` owns ServiceAccount signing-key rotation (in the same Secret as
+  before); Kommodity's `SigningKeyReconciler` doesn't run. So rotation no
+  longer stamps the `kommodity.io/signing-key-updated` annotation on each
+  cluster's autoscaler ConfigMap. That annotation predates #388, since when
+  the autoscaler reconciler refreshes workload kubeconfigs straight from
+  the token Secrets, which `libkapi` recreates with their labels intact. This
+  is based on reading the code; verify a key rotation with a running
+  autoscaler in staging.
+
+Before making it the default: run it in staging with authentication, OIDC
+and audit enabled; add `make run-parity-integration-test-libkapi` to CI; and
+then flip the default, leaving `pkg/server` selectable for one release
+before Phase 4 removes it.
+
 ## Test plan for this PR
 
 - No code changes; nothing to build, lint, or test. This is a proposal
