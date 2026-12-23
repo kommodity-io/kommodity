@@ -36,6 +36,16 @@ var (
 	ErrUnsupportedInfrastructure = errors.New("unsupported infrastructure kind")
 	// ErrUnsupportedArchitecture indicates a CPU architecture Talos has no installer for.
 	ErrUnsupportedArchitecture = errors.New("unsupported architecture")
+	// ErrUnknownStrategy indicates an upgrade strategy annotation with an unknown value.
+	ErrUnknownStrategy = errors.New("unknown upgrade strategy")
+	// ErrMixedChange indicates a change of which one part needs new machines and another can be made in place.
+	ErrMixedChange = errors.New("change mixes replacement and in-place update")
+	// ErrNoInstaller indicates a machine configuration that names no installer image.
+	ErrNoInstaller = errors.New("no installer image")
+	// ErrRolloutStrategy indicates a rolling update that would create machines or take down several at a time.
+	ErrRolloutStrategy = errors.New("unsuitable rolling update strategy")
+	// ErrControlPlaneKind indicates a cluster whose control plane is not a TalosControlPlane.
+	ErrControlPlaneKind = errors.New("unsupported control plane kind")
 	// ErrSchematicChange indicates an installer that would change the image schematic of the node.
 	ErrSchematicChange = errors.New("schematic change")
 )
@@ -58,6 +68,10 @@ var (
 	errNoKernel           = errors.New("the image has no vmlinuz.efi for this architecture")
 	errPlatformCount      = errors.New("the kernel command line must name exactly one talos.platform")
 	errLayerTooLarge      = errors.New("image layer is larger than allowed")
+	errExternalExtension  = errors.New("kommodity does not support external runtime extensions")
+	errUnknownHook        = errors.New("unknown runtime hook")
+	errHookFailed         = errors.New("in-place update hook failed")
+	errNoAddresses        = errors.New("the machine has no addresses")
 	errRegistryAuthFormat = errors.New("registry auth file is not a valid Docker config.json")
 )
 
