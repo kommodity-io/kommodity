@@ -12,8 +12,19 @@ on:
         description: "Comma-separated list of extension images ('none' for no extensions, empty for defaults)"
         required: false
         type: string
+      talos_platform:
+        description: "Platform the nodes run on. An upgrade takes talos.platform from this image, so it must match the node."
+        required: true
+        default: "metal"
+        type: choice
+        options:
+          - metal
+          - hcloud
+          - scaleway
+          - azure
+          - openstack
       platforms:
-        description: "Platforms to build for (comma-separated)"
+        description: "Architectures to build for (comma-separated)"
         required: false
         default: "linux/amd64,linux/arm64"
         type: string
@@ -42,9 +53,9 @@ on:
         required: false
         type: string
       image_name:
-        description: "Override image name (defaults to kommodity-talos-installer)"
+        description: "Override image name (defaults to kommodity-talos-installer for metal, kommodity-talos-installer-<platform> otherwise)"
         required: false
-        default: "kommodity-talos-installer"
+        default: ""
         type: string
 
 env:
@@ -102,7 +113,8 @@ jobs:
           PLATFORMS: ${{ inputs.platforms }}
           PUSH: ${{ inputs.push }}
           EXTRA_KERNEL_ARGS: ${{ inputs.extra_kernel_args }}
-          IMAGE_NAME: ${{ inputs.image_name }}
+          TALOS_PLATFORM: ${{ inputs.talos_platform }}
+          IMAGE_NAME: ${{ inputs.image_name || (inputs.talos_platform == 'metal' && 'kommodity-talos-installer' || format('kommodity-talos-installer-{0}', inputs.talos_platform)) }}
         run: |
           set -euo pipefail
 
@@ -144,6 +156,7 @@ jobs:
           echo "=========================================="
           echo "Building Talos installer ${TALOS_VERSION}..."
           echo "Image name: ${IMAGE_NAME}"
+          echo "Talos platform: ${TALOS_PLATFORM}"
           echo "Extensions: ${EXTENSIONS:-none}"
           echo "Extra kernel args: ${EXTRA_KERNEL_ARGS:-none}"
           echo "=========================================="
@@ -170,6 +183,7 @@ jobs:
               --privileged \
               "ghcr.io/siderolabs/imager:${TALOS_VERSION}" \
               installer \
+              --platform "${TALOS_PLATFORM}" \
               --arch "${ARCH}" \
               ${BASE_INSTALLER_ARG} \
               ${EXTENSION_ARGS} \
@@ -222,7 +236,8 @@ jobs:
           PLATFORMS: ${{ inputs.platforms }}
           PUSH: ${{ inputs.push }}
           EXTRA_KERNEL_ARGS: ${{ inputs.extra_kernel_args }}
-          IMAGE_NAME: ${{ inputs.image_name }}
+          TALOS_PLATFORM: ${{ inputs.talos_platform }}
+          IMAGE_NAME: ${{ inputs.image_name || (inputs.talos_platform == 'metal' && 'kommodity-talos-installer' || format('kommodity-talos-installer-{0}', inputs.talos_platform)) }}
         run: |
           # Resolve extensions for display (mirror build step logic)
           EXTENSIONS="${EXTENSIONS_INPUT}"
@@ -237,6 +252,7 @@ jobs:
             echo "|---------|-------|"
             echo "| Talos Version | \`${TALOS_VERSION}\` |"
             echo "| Image Name | \`${IMAGE_NAME}\` |"
+            echo "| Talos platform | \`${TALOS_PLATFORM}\` |"
             echo "| Extensions | \`${EXTENSIONS:-none}\` |"
             echo "| Extra kernel args | \`${EXTRA_KERNEL_ARGS:-none}\` |"
             echo "| Platforms | \`${PLATFORMS}\` |"
