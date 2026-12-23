@@ -27,7 +27,7 @@ const crdMigrationConcurrency = 1
 // status.storedVersions to the current storage version alone. A later release
 // can only drop an API version that is no longer listed there.
 //
-// It runs in every process, without a switch, because it does not move the
+// It has no switch and runs in the elected leader, because it does not move the
 // point of no return. That point is earlier: when this process applied the
 // CRDs at startup, before any controller ran, the API server added the new
 // storage version to status.storedVersions. From then on a release that does
@@ -38,7 +38,7 @@ const crdMigrationConcurrency = 1
 // Nothing records progress other than status.storedVersions, which is written
 // after the last object of a CRD. A process that stops halfway starts that CRD
 // again, and rewriting an object that is already current writes nothing.
-// Replicas can migrate at the same time for the same reason.
+// A new leader can start over for the same reason.
 //
 // The rewrite is an empty patch. It ignores pausing, and it changes neither
 // spec nor generation, so it starts no rollout.

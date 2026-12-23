@@ -520,6 +520,23 @@ releases. See the `replace` block in [`go.mod`](go.mod).
   behaviour, apply `kommodity.controlplane.healthCheck.enabled: false` before
   the upgrade.
 
+After the start, Kommodity rewrites all stored Cluster API and provider objects
+to the current API versions in the background. It does this for paused clusters
+too, and machines are not rolled. A restart continues the work. 1,000 objects
+took 40 seconds in the migration test on SQLite. The work is done when this
+prints nothing:
+
+```bash
+kubectl get crd -o json | jq -r '.items[]
+  | (.spec.versions[] | select(.storage).name) as $current
+  | select(.status.storedVersions != [$current])
+  | "\(.metadata.name) \(.status.storedVersions)"'
+```
+
+Wait for that before you install a release that drops the old API versions. Only
+the providers in `KOMMODITY_INFRASTRUCTURE_PROVIDERS` are migrated. CRDs of
+providers you no longer enable keep their old versions.
+
 ### Limitations
 
 - Cluster API 1.15 has no `DockerCluster` or `DockerMachine`. The chart renders
