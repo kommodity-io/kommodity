@@ -72,7 +72,17 @@ fail() {
 }
 
 kube() {
-  kubectl --kubeconfig=/dev/null --server="http://127.0.0.1:${SERVER_PORT}" --request-timeout=20s "$@"
+  # No cache: kubectl would keep the API versions of the previous release for the new one.
+  kubectl --kubeconfig=/dev/null --cache-dir=/dev/null --server="http://127.0.0.1:${SERVER_PORT}" --request-timeout=20s "$@"
+}
+
+# retry <command...>: for seeding, where the previous release may still be adding CRDs to discovery.
+retry() {
+  local deadline=$((SECONDS + SEED_TIMEOUT_SECONDS))
+  until "$@" >/dev/null 2>>"$run_dir/kubectl.log"; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "still failing after ${SEED_TIMEOUT_SECONDS}s: $*"
+    sleep 1
+  done
 }
 
 cleanup() {
@@ -106,7 +116,9 @@ build_binaries() {
   (cd "$work_dir/previous" && go build -o "$work_dir/kommodity-previous" ./cmd/kommodity)
 
   log "Building this tree"
-  (cd "$repo_root" && go build -o "$work_dir/kommodity-new" ./cmd/kommodity)
+  # Through make, because the version flags change how the Kubernetes libraries behave.
+  make -C "$repo_root" --always-make bin/kommodity UPX_FLAGS= >/dev/null
+  cp "$repo_root/bin/kommodity" "$work_dir/kommodity-new"
 }
 
 start_postgres() {
@@ -192,14 +204,15 @@ apply_clusters() {
 machine_count() { kube get machines -o name 2>/dev/null | wc -l; }
 
 seed_clusters() {
+  retry kube get hetznerclusters,scalewayclusters,taloscontrolplanes,machinehealthchecks,clusterresourcesets
   apply_clusters "$work_dir/previous/charts/kommodity-cluster"
 
   local cluster
   for cluster in hetznercluster/hetzner scalewaycluster/scaleway; do
-    kube annotate "$cluster" cluster.x-k8s.io/paused=true >/dev/null
-    kube patch "$cluster" --type=merge \
-      -p '{"spec":{"controlPlaneEndpoint":{"host":"127.0.0.1","port":6443}}}' >/dev/null
-    kube patch "$cluster" --subresource=status --type=merge -p '{"status":{"ready":true}}' >/dev/null
+    retry kube annotate "$cluster" --overwrite cluster.x-k8s.io/paused=true
+    retry kube patch "$cluster" --type=merge \
+      -p '{"spec":{"controlPlaneEndpoint":{"host":"127.0.0.1","port":6443}}}'
+    retry kube patch "$cluster" --subresource=status --type=merge -p '{"status":{"ready":true}}'
   done
 
   local deadline=$((SECONDS + SEED_TIMEOUT_SECONDS))
