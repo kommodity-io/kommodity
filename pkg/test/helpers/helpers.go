@@ -63,6 +63,20 @@ func (s ScalewayInfra) Overrides() map[string]any {
 	}
 }
 
+// KommodityServerEnv names the URL of a kommodity that is already running. The tests then use it and start no
+// containers.
+const KommodityServerEnv = "KOMMODITY_TEST_SERVER"
+
+// SetupEnvironment returns the kommodity named by KOMMODITY_TEST_SERVER, or starts containers.
+func SetupEnvironment() (TestEnvironment, error) {
+	server := os.Getenv(KommodityServerEnv)
+	if server != "" {
+		return TestEnvironment{KommodityCfg: &rest.Config{Host: server}}, nil
+	}
+
+	return SetupContainers()
+}
+
 // SetupContainers initializes and starts the necessary containers for testing.
 func SetupContainers() (TestEnvironment, error) {
 	ctx := context.Background()

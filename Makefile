@@ -150,6 +150,18 @@ run-scaleway-integration-test: ## Runs Scaleway integration tests (requires Dock
 run-hetzner-integration-test: ## Runs Hetzner integration tests (requires make build-image, HCLOUD_TOKEN and a Talos snapshot)
 	cd pkg/test && go test -run TestCreateHetznerCluster -v -timeout 30m
 
+.PHONY: run-hetzner-upgrade-test
+run-hetzner-upgrade-test: ## Upgrades clusters in place on Hetzner, costs money (requires make build-image and HCLOUD_TOKEN or HCLOUD_CONTEXT of an empty project)
+	./scripts/hetzner-upgrade-e2e.sh run
+
+.PHONY: run-hetzner-manual-check
+run-hetzner-manual-check: ## Upgrades plain Talos nodes on Hetzner with talosctl, costs money (requires HCLOUD_TOKEN or HCLOUD_CONTEXT of an empty project)
+	./scripts/hetzner-upgrade-e2e.sh manual
+
+.PHONY: run-hetzner-script-tests
+run-hetzner-script-tests: ## Tests the Hetzner upgrade script against a fake API (requires helm)
+	cd pkg/test && go test ./helpers/ ./scripttest/
+
 .PHONY: run-kubevirt-integration-test
 run-kubevirt-integration-test: ## Runs KubeVirt integration tests (requires Docker and kubectl)
 	cd pkg/test && go test -run TestCreateKubevirtCluster -v -timeout 15m

@@ -2,8 +2,11 @@ package helpers
 
 import (
 	"context"
+	"time"
 
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // CleanupHetznerClusterResourcesWithClient exposes the client-injected cleanup
@@ -14,4 +17,28 @@ func CleanupHetznerClusterResourcesWithClient(
 	clusterName string,
 ) {
 	cleanupHetznerClusterResources(ctx, client, clusterName)
+}
+
+// SweepHetznerRunWithClient exposes the sweep with a client and short times.
+func SweepHetznerRunWithClient(
+	ctx context.Context,
+	client *hcloud.Client,
+	run HetznerRun,
+	interval time.Duration,
+	timeout time.Duration,
+) error {
+	return sweepHetznerRun(ctx, client, run, interval, timeout)
+}
+
+// Record exposes adding a probe at a given time.
+func (a *Availability) Record(now time.Time, err error) {
+	a.record(now, err)
+}
+
+// ObserveObjects exposes the conversion of a Machine and its Node.
+func ObserveObjects(machine unstructured.Unstructured, node corev1.Node) NodeObservation {
+	observation := observeMachine(machine)
+	observeNode(&observation, node)
+
+	return observation
 }
