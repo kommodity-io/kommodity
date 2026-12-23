@@ -18,16 +18,16 @@ import (
 )
 
 const (
-	testOldToken     = "token-signed-with-the-replaced-key"
-	testUserNS       = "team-a"
-	testRotatedClusterNS    = "kube-system"
-	testRotatedCluster  = "workload"
-	testOwnerKind    = "ConfigMap"
-	testOwnerName    = "owner"
-	testCustomLabel  = "example.com/team"
-	testCustomAnnot  = "example.com/note"
-	testSAName       = "builder"
-	testOpaqueSecret = "unrelated"
+	testOldToken         = "token-signed-with-the-replaced-key"
+	testUserNS           = "team-a"
+	testRotatedClusterNS = "kube-system"
+	testRotatedCluster   = "workload"
+	testOwnerKind        = "ConfigMap"
+	testOwnerName        = "owner"
+	testCustomLabel      = "example.com/team"
+	testCustomAnnot      = "example.com/note"
+	testSAName           = "builder"
+	testOpaqueSecret     = "unrelated"
 )
 
 func newTokenSecret(namespace string, name string, labels map[string]string) *corev1.Secret {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler/azurearm"
+	"github.com/kommodity-io/kommodity/pkg/inplace"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"go.uber.org/zap"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -47,6 +48,12 @@ func SetupReconcilers(ctx context.Context,
 		return fmt.Errorf("failed to build provider modules: %w", err)
 	}
 
+	inPlaceClient := inplace.NewClient(inplace.Options{
+		Client:    (*manager).GetClient(),
+		APIReader: (*manager).GetAPIReader(),
+		Inspector: inplace.NewInstallerInspector(cfg.InPlaceConfig, inplace.InspectorOptions{}),
+	})
+
 	for provider, providerFunc := range providers {
 		logger.Info("Setting up reconciler for provider", zap.String("provider", string(provider)))
 
@@ -55,10 +62,20 @@ func SetupReconcilers(ctx context.Context,
 			ClusterCache: clusterCache,
 			Options:      controllerOpts,
 			Config:       cfg,
+			InPlace:      inPlaceClient,
 		})
 		if err != nil {
 			return fmt.Errorf("failed to setup reconciler for provider %s: %w", string(provider), err)
 		}
+	}
+
+	// Not gated: annotations can be left from the time before the feature was turned off.
+	err = (&inplace.MarkerReconciler{
+		Client:    (*manager).GetClient(),
+		APIReader: (*manager).GetAPIReader(),
+	}).SetupWithManager(*manager, controllerOpts)
+	if err != nil {
+		return fmt.Errorf("failed to setup in-place upgrade marker reconciler: %w", err)
 	}
 
 	err = setUpExtraReconcilers(ctx, cfg, manager, controllerOpts, signingKeyDeps)

@@ -15,10 +15,11 @@ import (
 	"sigs.k8s.io/cluster-api/core/reconcilers/machine"
 	"sigs.k8s.io/cluster-api/core/reconcilers/machinedeployment"
 	"sigs.k8s.io/cluster-api/core/reconcilers/machinehealthcheck"
+	"sigs.k8s.io/cluster-api/core/reconcilers/machinehealthcheck/cel"
 	"sigs.k8s.io/cluster-api/core/reconcilers/machineset"
 	"sigs.k8s.io/cluster-api/core/setup"
-	"sigs.k8s.io/cluster-api/core/reconcilers/machinehealthcheck/cel"
 	"sigs.k8s.io/cluster-api/pkg/dynamiccache"
+	runtimeclient "sigs.k8s.io/cluster-api/pkg/runtimesdk/client"
 	"sigs.k8s.io/cluster-api/util/cache"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -50,12 +51,12 @@ func (m *coreModule) Name() config.Provider {
 
 // Setup sets up the core CAPI controllers.
 func (m *coreModule) Setup(ctx context.Context, deps SetupDeps) error {
-	return setupCAPI(ctx, deps.Manager, deps.ClusterCache, deps.Options, m.remoteGrace)
+	return setupCAPI(ctx, deps.Manager, deps.ClusterCache, deps.InPlace, deps.Options, m.remoteGrace)
 }
 
 //nolint:funlen // Too long due to many error checks and setup steps, no real complexity here
 func setupCAPI(ctx context.Context, manager ctrl.Manager,
-	clusterCache clustercache.ClusterCache, opt controller.Options,
+	clusterCache clustercache.ClusterCache, runtimeClient runtimeclient.Client, opt controller.Options,
 	remoteConnectionGracePeriod time.Duration) error {
 	logger := logging.FromContext(ctx)
 
@@ -80,7 +81,8 @@ func setupCAPI(ctx context.Context, manager ctrl.Manager,
 
 	logger.Info("Setting up Machine controller")
 
-	err = setupMachineWithManager(ctx, manager, clusterCache, dynamicCache, opt, remoteConnectionGracePeriod)
+	err = setupMachineWithManager(ctx, manager, clusterCache, dynamicCache, runtimeClient, opt,
+		remoteConnectionGracePeriod)
 	if err != nil {
 		return fmt.Errorf("failed to setup Machine controller: %w", err)
 	}
@@ -94,7 +96,7 @@ func setupCAPI(ctx context.Context, manager ctrl.Manager,
 
 	logger.Info("Setting up MachineDeployment controller")
 
-	err = setupMachineDeploymentWithManager(ctx, manager, opt)
+	err = setupMachineDeploymentWithManager(ctx, manager, runtimeClient, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup MachineDeployment controller: %w", err)
 	}
@@ -151,13 +153,15 @@ func setupClusterClassWithManager(ctx context.Context, manager ctrl.Manager, opt
 }
 
 func setupMachineWithManager(ctx context.Context, manager ctrl.Manager,
-	clusterCache clustercache.ClusterCache, dynamicCache dynamiccache.DynamicCache, opt controller.Options,
+	clusterCache clustercache.ClusterCache, dynamicCache dynamiccache.DynamicCache,
+	runtimeClient runtimeclient.Client, opt controller.Options,
 	remoteConnectionGracePeriod time.Duration) error {
 	err := (&machine.Reconciler{
 		Client:                      manager.GetClient(),
 		APIReader:                   manager.GetAPIReader(),
 		ClusterCache:                clusterCache,
 		DynamicCache:                dynamicCache,
+		RuntimeClient:               runtimeClient,
 		RemoteConditionsGracePeriod: remoteConnectionGracePeriod,
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
@@ -167,10 +171,12 @@ func setupMachineWithManager(ctx context.Context, manager ctrl.Manager,
 	return nil
 }
 
-func setupMachineDeploymentWithManager(ctx context.Context, manager ctrl.Manager, opt controller.Options) error {
+func setupMachineDeploymentWithManager(ctx context.Context, manager ctrl.Manager,
+	runtimeClient runtimeclient.Client, opt controller.Options) error {
 	err := (&machinedeployment.Reconciler{
-		Client:    manager.GetClient(),
-		APIReader: manager.GetAPIReader(),
+		Client:        manager.GetClient(),
+		APIReader:     manager.GetAPIReader(),
+		RuntimeClient: runtimeClient,
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup MachineDeployment: %w", err)

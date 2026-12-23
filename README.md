@@ -438,6 +438,7 @@ The default audit policy is [`pkg/server/audit-policy.yaml`](pkg/server/audit-po
 | `KOMMODITY_OIDC_USERNAME_CLAIM`                    | OIDC claim used for the username                                        | `email`                                                      |
 | `KOMMODITY_OIDC_GROUPS_CLAIM`                      | OIDC claim used for groups                                              | `groups`                                                     |
 | `KOMMODITY_INFRASTRUCTURE_PROVIDERS`               | Comma-separated providers to enable                                     | all                                                          |
+| `KOMMODITY_IN_PLACE_UPGRADES_ENABLED`              | Allow in-place upgrades on Hetzner, see the note below the table        | `false`                                                      |
 | `KOMMODITY_INSTALLER_REGISTRY_AUTH_FILE`           | Docker `config.json` for pulling Talos installers                       | (none, anonymous)                                            |
 | `KOMMODITY_ATTESTATION_NONCE_TTL`                  | TTL for attestation nonces (e.g. `5m`, `1h`)                            | `5m`                                                         |
 | `KOMMODITY_AUDIT_POLICY_FILE_PATH`                 | Path to a custom Kubernetes audit policy file                           | embedded [`audit-policy.yaml`](pkg/server/audit-policy.yaml) |
@@ -451,6 +452,12 @@ The default audit policy is [`pkg/server/audit-policy.yaml`](pkg/server/audit-po
 | `KOMMODITY_GARBAGE_COLLECTOR_WORKERS`              | Number of garbage collector workers                                     | `5`                                                          |
 | `KOMMODITY_GARBAGE_COLLECTOR_SYNC_PERIOD`          | Resync period for the garbage collector                                 | `30s`                                                        |
 | `KOMMODITY_GARBAGE_COLLECTOR_INITIAL_SYNC_TIMEOUT` | Timeout waiting for initial informer sync                               | `60s`                                                        |
+
+`KOMMODITY_IN_PLACE_UPGRADES_ENABLED=true` makes Kommodity act on the annotation
+`kommodity.io/upgrade-strategy: InPlace` of a TalosControlPlane or MachineDeployment. While it is `false`,
+the annotation is ignored and machines are replaced. Turning it on affects the workers of every cluster: a
+rollout then needs the machine templates the old MachineSet refers to, and stops if they were deleted. Chart
+versions that set `helm.sh/resource-policy: keep` on the templates keep them.
 
 Provider settings are managed in
 [`pkg/provider/providers.yaml`](pkg/provider/providers.yaml): name, repository,

@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-logr/zapr"
 	"github.com/kommodity-io/kommodity/pkg/config"
+	"github.com/kommodity-io/kommodity/pkg/inplace"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	bootstrap_controller "github.com/siderolabs/cluster-api-bootstrap-provider-talos/controllers"
 	control_plane_controller "github.com/siderolabs/cluster-api-control-plane-provider-talos/controllers"
@@ -30,11 +31,11 @@ func (m *talosModule) Name() config.Provider {
 
 // Setup sets up the Talos CAPI controllers.
 func (m *talosModule) Setup(ctx context.Context, deps SetupDeps) error {
-	return setupTalos(ctx, deps.Manager, deps.ClusterCache, deps.Options)
+	return setupTalos(ctx, deps.Manager, deps.ClusterCache, deps.InPlace, deps.Options)
 }
 
 func setupTalos(ctx context.Context, manager ctrl.Manager,
-	clusterCache clustercache.ClusterCache, opt controller.Options) error {
+	clusterCache clustercache.ClusterCache, inPlace *inplace.Client, opt controller.Options) error {
 	logger := logging.FromContext(ctx)
 
 	logger.Info("Setting up TalosConfig controller")
@@ -46,7 +47,7 @@ func setupTalos(ctx context.Context, manager ctrl.Manager,
 
 	logger.Info("Setting up TalosControlPlane controller")
 
-	err = setupTalosControlPlaneWithManager(ctx, manager, clusterCache, opt)
+	err = setupTalosControlPlaneWithManager(ctx, manager, clusterCache, inPlace, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup TalosControlPlane controller: %w", err)
 	}
@@ -69,17 +70,18 @@ func setupTalosConfigWithManager(ctx context.Context, manager ctrl.Manager,
 }
 
 func setupTalosControlPlaneWithManager(ctx context.Context, manager ctrl.Manager,
-	clusterCache clustercache.ClusterCache, opt controller.Options) error {
+	clusterCache clustercache.ClusterCache, inPlace *inplace.Client, opt controller.Options) error {
 	// GetEventRecorder would write to events.k8s.io, see coreEventRecorder.
 	recorder := manager.GetEventRecorderFor(controlPlaneRecorderName) //nolint:staticcheck // See above.
 
 	err := (&control_plane_controller.TalosControlPlaneReconciler{
-		Client:       manager.GetClient(),
-		APIReader:    manager.GetAPIReader(),
-		Log:          zapr.NewLogger(logging.FromContext(ctx)),
-		Scheme:       manager.GetScheme(),
-		ClusterCache: clusterCache,
-		Recorder:     coreEventRecorder{recorder: recorder},
+		Client:        manager.GetClient(),
+		APIReader:     manager.GetAPIReader(),
+		Log:           zapr.NewLogger(logging.FromContext(ctx)),
+		Scheme:        manager.GetScheme(),
+		ClusterCache:  clusterCache,
+		RuntimeClient: inPlace.ForControlPlane(),
+		Recorder:      coreEventRecorder{recorder: recorder},
 	}).SetupWithManager(manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup TalosControlPlane controller: %w", err)

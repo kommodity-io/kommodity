@@ -21,9 +21,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
+	"github.com/go-logr/zapr"
 	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1beta2"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
-	"github.com/go-logr/zapr"
 )
 
 const (
@@ -160,7 +160,7 @@ func (r *ClusterInfoReconciler) clustersForControlPlane(
 // clusterInfoFacts carries one cluster's observed public API facts.
 type clusterInfoFacts struct {
 	apiServer         string
-	caCertificate    string
+	caCertificate     string
 	oidcAudience      string
 	kubernetesVersion string
 }
@@ -182,7 +182,7 @@ func (r *ClusterInfoReconciler) observeFacts(
 
 	err := r.Get(ctx, client.ObjectKey{
 		Namespace: cluster.Namespace,
-		Name:     cluster.Name + kubeconfigSecretSuffix,
+		Name:      cluster.Name + kubeconfigSecretSuffix,
 	}, kubeconfigSecret)
 	switch {
 	case apierrors.IsNotFound(err):
@@ -340,7 +340,7 @@ func observedStatus(cluster *clusterv1.Cluster, facts clusterInfoFacts) kommodit
 	}
 
 	return kommodityv1alpha1.ClusterInfoStatus{
-		APIServer:         facts.apiServer,
+		APIServer:          facts.apiServer,
 		CACertificate:      facts.caCertificate,
 		OIDCAudience:       facts.oidcAudience,
 		KubernetesVersion:  facts.kubernetesVersion,

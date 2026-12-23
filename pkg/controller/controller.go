@@ -17,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	genericapiserver "k8s.io/apiserver/pkg/server"
+	"sigs.k8s.io/cluster-api/pkg/features"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -59,6 +60,11 @@ func NewAggregatedControllerManager(ctx context.Context,
 	ctrl.SetLogger(logger)
 
 	logger.Info("Creating controller manager")
+
+	err := setInPlaceFeatureGate(kommodityConfig.InPlaceConfig)
+	if err != nil {
+		return nil, err
+	}
 
 	webhookServer := getWebhookServerConfig(kommodityConfig, deps.WebhookCertPEM, deps.WebhookKeyPEM)
 
@@ -136,6 +142,16 @@ func NewAggregatedControllerManager(ctx context.Context,
 	logger.Info("Controller manager created")
 
 	return manager, nil
+}
+
+// setInPlaceFeatureGate must run before the webhooks and reconcilers are set up, which read the gate.
+func setInPlaceFeatureGate(inPlaceConfig *config.InPlaceConfig) error {
+	err := features.MutableGates.SetFromMap(map[string]bool{string(features.InPlaceUpdates): inPlaceConfig.Enabled})
+	if err != nil {
+		return fmt.Errorf("failed to set the %s feature gate: %w", features.InPlaceUpdates, err)
+	}
+
+	return nil
 }
 
 func getWebhookServerConfig(kommodityConfig *config.KommodityConfig,
