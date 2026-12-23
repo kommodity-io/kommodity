@@ -1,0 +1,84 @@
+suite: test that templates referenced by old MachineSets survive helm upgrades
+# Template names carry a hash, so a helm upgrade that changes the hash would
+# delete the template the old MachineSet still references. CAPI with
+# InPlaceUpdates enabled stops the rollout when that template is missing.
+release:
+  name: test-cluster
+  namespace: default
+templates:
+  - templates/*
+tests:
+  - it: should keep every HCloudMachineTemplate for Hetzner
+    template: templates/provider/hetzner/machinetemplate.yaml
+    values:
+      - ../values.hetzner.yaml
+    asserts:
+      - isKind:
+          of: HCloudMachineTemplate
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: should keep every AzureMachineTemplate for Azure
+    template: templates/provider/azure/machinetemplate.yaml
+    values:
+      - ../values.azure.yaml
+    asserts:
+      - isKind:
+          of: AzureMachineTemplate
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: should keep every ScalewayMachineTemplate for Scaleway
+    template: templates/provider/scaleway/machinetemplate.yaml
+    values:
+      - ../values.scaleway.yaml
+    asserts:
+      - isKind:
+          of: ScalewayMachineTemplate
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: should keep every KubevirtMachineTemplate for KubeVirt
+    template: templates/provider/kubevirt/machinetemplate.yaml
+    values:
+      - ../values.kubevirt.yaml
+    asserts:
+      - isKind:
+          of: KubevirtMachineTemplate
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: should keep every ByotMachineTemplate for Byot
+    template: templates/provider/byot/machinetemplate.yaml
+    values:
+      - ../values.byot.yaml
+    asserts:
+      - isKind:
+          of: ByotMachineTemplate
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: should keep every DockerMachineTemplate for Docker
+    template: templates/provider/docker/machinetemplate.yaml
+    asserts:
+      - isKind:
+          of: DockerMachineTemplate
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: should keep every TalosConfigTemplate for Hetzner workers
+    template: templates/talos/configtemplate.yaml
+    values:
+      - ../values.hetzner.yaml
+    asserts:
+      - isKind:
+          of: TalosConfigTemplate
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep

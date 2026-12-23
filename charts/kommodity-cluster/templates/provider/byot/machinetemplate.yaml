@@ -28,6 +28,8 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: kommodity
     cluster.x-k8s.io/cluster-name: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep # Old MachineSets still reference it after an upgrade renames it. The Cluster owns it, so CAPI cluster deletion garbage collects it.
 spec:
   template:
     metadata:
@@ -60,6 +62,8 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: kommodity
     cluster.x-k8s.io/cluster-name: {{ $.Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep # Old MachineSets still reference it after an upgrade renames it. The Cluster owns it, so CAPI cluster deletion garbage collects it.
 spec:
   template:
     metadata:

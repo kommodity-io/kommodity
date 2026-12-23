@@ -38,6 +38,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/managed-by: kommodity
+  annotations:
+    helm.sh/resource-policy: keep # Old MachineSets still reference it after an upgrade renames it. The Cluster owns it, so CAPI cluster deletion garbage collects it.
 spec:
   template:
     spec:
@@ -148,6 +150,8 @@ metadata:
   namespace: {{ $.Release.Namespace }}
   labels:
     app.kubernetes.io/managed-by: kommodity
+  annotations:
+    helm.sh/resource-policy: keep # Old MachineSets still reference it after an upgrade renames it. The Cluster owns it, so CAPI cluster deletion garbage collects it.
 spec:
   template:
     spec:
