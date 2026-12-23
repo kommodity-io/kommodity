@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Upgrade test: seed a database with the previous release, boot this tree on it
-# many times, and check that no cluster object is replaced.
+# many times, and check that no cluster object is replaced and that every object
+# is rewritten to the current storage version.
+#
+# The first two starts of this tree are cut short: one is killed as soon as the
+# new CRDs are applied, one halfway through rewriting the stored objects.
 #
 # The clusters exist only in the database. Their infrastructure clusters are
 # paused and marked ready, so Machines are created but no cloud is called.
@@ -25,6 +29,12 @@ readonly STOP_TIMEOUT_SECONDS=30
 readonly SEED_TIMEOUT_SECONDS=120
 # Per cluster in seed_clusters: one control plane and one worker.
 readonly EXPECTED_MACHINES=4
+readonly BULK_KIND=ScalewayClusterTemplate
+readonly BULK_OLD_VERSION=infrastructure.cluster.x-k8s.io/v1alpha1
+readonly BULK_NEW_VERSION=infrastructure.cluster.x-k8s.io/v1alpha2
+readonly MIGRATION_TIMEOUT_SECONDS=120
+# Enough objects of one kind that the migration can be killed halfway.
+MIGRATION_OBJECTS="${MIGRATION_OBJECTS:-1000}"
 
 # Everything a rollout would replace, scale or delete.
 readonly TRACKED_KINDS=(
@@ -32,6 +42,9 @@ readonly TRACKED_KINDS=(
   machinedeployments.v1beta1.cluster.x-k8s.io
   machinesets.v1beta1.cluster.x-k8s.io
   machines.v1beta1.cluster.x-k8s.io
+  machinehealthchecks.v1beta1.cluster.x-k8s.io
+  clusterresourcesets.v1beta1.addons.cluster.x-k8s.io
+  clusterresourcesetbindings.v1beta1.addons.cluster.x-k8s.io
   taloscontrolplanes.v1alpha3.controlplane.cluster.x-k8s.io
   talosconfigs.v1alpha3.bootstrap.cluster.x-k8s.io
   talosconfigtemplates.v1alpha3.bootstrap.cluster.x-k8s.io
@@ -41,6 +54,7 @@ readonly TRACKED_KINDS=(
   scalewayclusters.v1alpha1.infrastructure.cluster.x-k8s.io
   scalewaymachines.v1alpha1.infrastructure.cluster.x-k8s.io
   scalewaymachinetemplates.v1alpha1.infrastructure.cluster.x-k8s.io
+  scalewayclustertemplates.v1alpha1.infrastructure.cluster.x-k8s.io
 )
 
 # The versions that become the storage version in this release.
@@ -141,8 +155,8 @@ start_postgres() {
   fail "PostgreSQL did not start"
 }
 
-# start_kommodity <binary> <log file>
-start_kommodity() {
+# launch_kommodity <binary> <log file>: starts it without waiting.
+launch_kommodity() {
   # Run from the run directory: Kommodity must not pick up files from the repository.
   (
     cd "$run_dir"
@@ -159,6 +173,11 @@ start_kommodity() {
       "$1" >"$2" 2>&1
   ) &
   kommodity_pid=$!
+}
+
+# start_kommodity <binary> <log file>
+start_kommodity() {
+  launch_kommodity "$1" "$2"
 
   local deadline=$((SECONDS + START_TIMEOUT_SECONDS))
   # Controllers start last, after the CRDs are applied.
@@ -167,6 +186,20 @@ start_kommodity() {
     [ "$SECONDS" -lt "$deadline" ] || fail "$(basename "$1") was not ready after ${START_TIMEOUT_SECONDS}s"
     sleep 1
   done
+}
+
+# kill_kommodity_when <condition...>: a crash as soon as the condition holds.
+kill_kommodity_when() {
+  local deadline=$((SECONDS + START_TIMEOUT_SECONDS))
+  until "$@"; do
+    kill -0 "$kommodity_pid" 2>/dev/null || fail "Kommodity exited before: $*"
+    [ "$SECONDS" -lt "$deadline" ] || fail "waited ${START_TIMEOUT_SECONDS}s for: $*"
+    sleep 0.05
+  done
+
+  kill -9 "$kommodity_pid"
+  wait "$kommodity_pid" 2>/dev/null || true
+  kommodity_pid=""
 }
 
 stop_kommodity() {
@@ -203,6 +236,28 @@ apply_clusters() {
     fail "helm template output of $1 was rejected: $(tail -n 1 "$run_dir/apply.log" | cut -c-500)"
 }
 
+# stored_count <apiVersion> <kind>: how many objects the database holds in that version.
+# Reads the database, because the API converts every object to the version asked for.
+stored_count() {
+  local prefix="{\"apiVersion\":\"$1\",\"kind\":\"$2\","
+
+  case "$database" in
+    sqlite)
+      python3 -c '
+import sqlite3, sys
+query = """SELECT COUNT(*) FROM kine WHERE id IN (SELECT MAX(id) FROM kine GROUP BY name)
+           AND deleted = 0 AND instr(value, ?) = 1"""
+print(sqlite3.connect(sys.argv[1], timeout=30).execute(query, (sys.argv[2].encode(),)).fetchone()[0])
+' "$run_dir/kommodity.db" "$prefix"
+      ;;
+    postgres)
+      docker exec "$postgres_container" psql -U postgres -d kommodity -At -c \
+        "SELECT COUNT(*) FROM kine WHERE id IN (SELECT MAX(id) FROM kine GROUP BY name)
+         AND deleted = 0 AND position(convert_to('$prefix', 'UTF8') IN value) = 1"
+      ;;
+  esac
+}
+
 machine_count() { kube get machines -o name 2>/dev/null | wc -l; }
 
 seed_clusters() {
@@ -225,24 +280,51 @@ seed_clusters() {
     sleep 2
   done
 
+  # Nothing reconciles these, so only the migration rewrites them.
+  log "$database: adding $MIGRATION_OBJECTS objects"
+  jq -n --argjson count "$MIGRATION_OBJECTS" --arg version "$BULK_OLD_VERSION" --arg kind "$BULK_KIND" '
+    {apiVersion: "v1", kind: "List", items: [range($count) | {
+      apiVersion: $version, kind: $kind, metadata: {name: "bulk-\(.)", namespace: "default"},
+      spec: {template: {spec: {projectID: "11111111-1111-1111-1111-111111111111",
+        region: "fr-par", scalewaySecretName: "none"}}}}]}' >"$run_dir/bulk.json"
+  kube create --validate=false -f "$run_dir/bulk.json" >/dev/null 2>>"$run_dir/kubectl.log" || fail "cannot create $BULK_KIND objects"
+
+  # A binding needs a control plane that answers, so it is made by hand.
+  cat >"$run_dir/binding.json" <<'EOF'
+{"apiVersion": "addons.cluster.x-k8s.io/v1beta1", "kind": "ClusterResourceSetBinding",
+ "metadata": {"name": "hetzner", "namespace": "default"}, "spec": {"clusterName": "hetzner"}}
+EOF
+  retry kube apply -f "$run_dir/binding.json"
+
   # Let bootstrap data and owner references settle.
   sleep "$SETTLE_SECONDS"
 }
 
 # identities <output file>: one line per tracked object. Changes if an object is
-# replaced, added, scaled or being deleted.
+# replaced, added, scaled, being deleted or, in the last column, has a new generation.
+#
+# A TalosControlPlane gets a new generation once, because its provider now writes
+# the defaults of spec.remediation. Its last column has the fields that roll machines.
 identities() {
   local kind
   for kind in "${TRACKED_KINDS[@]}"; do
     kube get "$kind" -A -o json 2>>"$run_dir/kubectl.log" | jq -r --arg kind "${kind%%.*}" '
       .items[] | [$kind, .metadata.namespace, .metadata.name, .metadata.uid,
-        (.metadata.deletionTimestamp // "live"), (.spec.replicas // "-")] | @tsv'
+        (.metadata.deletionTimestamp // "live"), (.spec.replicas // "-"),
+        if $kind == "taloscontrolplanes"
+        then ([.spec.version, .spec.infrastructureTemplate.name, .spec.controlPlaneConfig.controlplane] | tojson)
+        else .metadata.generation end] | @tsv'
   done | sort >"$1"
+}
+
+check_generations() {
+  diff -u "$run_dir/seed.tsv" "$run_dir/$1.tsv" || fail "$1: the spec of an object changed"
 }
 
 check_identities() {
   identities "$run_dir/$1.tsv"
-  diff -u "$run_dir/seed.tsv" "$run_dir/$1.tsv" || fail "$1: objects were replaced, added, scaled or deleted"
+  diff -u <(cut -f1-6 "$run_dir/seed.tsv") <(cut -f1-6 "$run_dir/$1.tsv") ||
+    fail "$1: objects were replaced, added, scaled or deleted"
 }
 
 # Both API versions must be readable, with the same objects and complete references.
@@ -269,6 +351,74 @@ check_versions() {
     fail "$1: v1beta2 Machines lost the apiGroup of a reference"
 }
 
+# stale_crds: CRDs that may still have objects in another version than the current one.
+stale_crds() {
+  kube get customresourcedefinitions -o json 2>>"$run_dir/kubectl.log" | jq -r '
+    .items[] | (.spec.versions[] | select(.storage).name) as $current |
+    select(.status.storedVersions != [$current]) | "\(.metadata.name) \(.status.storedVersions)"'
+}
+
+# check_migrated: storedVersions lists only the current version, and the database agrees.
+check_migrated() {
+  local deadline=$((SECONDS + MIGRATION_TIMEOUT_SECONDS)) stale
+  while stale="$(stale_crds)" || fail "$1: cannot list CRDs"; [ -n "$stale" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "$1: not migrated after ${MIGRATION_TIMEOUT_SECONDS}s: $stale"
+    sleep 1
+  done
+
+  local version kind count checked=0
+  while read -r version kind; do
+    count="$(stored_count "$version" "$kind")"
+    [ "$count" -eq 0 ] || fail "$1: $count $kind objects are still stored as $version"
+    checked=$((checked + 1))
+  done < <(kube get customresourcedefinitions -o json 2>>"$run_dir/kubectl.log" | jq -r '
+    .items[] | .spec as $spec | $spec.versions[] | select(.storage | not) |
+    "\($spec.group)/\(.name) \($spec.names.kind)"')
+  [ "$checked" -gt 0 ] || fail "$1: no CRD has an older version to check"
+
+  count="$(stored_count "$BULK_NEW_VERSION" "$BULK_KIND")"
+  [ "$count" -eq "$MIGRATION_OBJECTS" ] ||
+    fail "$1: $count $BULK_KIND objects are stored as $BULK_NEW_VERSION, expected $MIGRATION_OBJECTS"
+}
+
+# check_no_rollback: the point of no return is applying the CRDs. No object has been
+# rewritten yet, and the previous release already refuses the database.
+check_no_rollback() {
+  launch_kommodity "$work_dir/kommodity-new" "$run_dir/crds-only.log"
+  kill_kommodity_when crds_applied
+
+  local count
+  count="$(stored_count "$BULK_OLD_VERSION" "$BULK_KIND")"
+  [ "$count" -eq "$MIGRATION_OBJECTS" ] || fail "objects were rewritten before the controllers started"
+
+  launch_kommodity "$work_dir/kommodity-previous" "$run_dir/rollback.log"
+  local deadline=$((SECONDS + START_TIMEOUT_SECONDS))
+  while kill -0 "$kommodity_pid" 2>/dev/null; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "$PREVIOUS_REF still runs on the upgraded database"
+    sleep 1
+  done
+  kommodity_pid=""
+  grep -q "must appear in spec.versions" "$run_dir/rollback.log" ||
+    fail "$PREVIOUS_REF exited for another reason: $(tail -n 3 "$run_dir/rollback.log")"
+}
+
+# The webhooks are the first step after the CRDs.
+crds_applied() { grep -q "Applying provider webhooks" "$run_dir/crds-only.log"; }
+
+migration_halfway() { [ "$(stored_count "$BULK_NEW_VERSION" "$BULK_KIND")" -ge $((MIGRATION_OBJECTS / 2)) ]; }
+
+# check_interrupted: kills the migration halfway. The next boot has to finish it.
+check_interrupted() {
+  launch_kommodity "$work_dir/kommodity-new" "$run_dir/interrupted.log"
+  kill_kommodity_when migration_halfway
+
+  local old new
+  old="$(stored_count "$BULK_OLD_VERSION" "$BULK_KIND")"
+  new="$(stored_count "$BULK_NEW_VERSION" "$BULK_KIND")"
+  [ "$old" -gt 0 ] || fail "the migration finished before it was killed; raise MIGRATION_OBJECTS"
+  log "$database: killed the migration with $new of $MIGRATION_OBJECTS $BULK_KIND objects rewritten"
+}
+
 run_test() {
   local database="$1"
 
@@ -288,12 +438,18 @@ run_test() {
   stop_kommodity
   log "$database: seeded $(wc -l <"$run_dir/seed.tsv") objects, $(grep -c $'^machines\t' "$run_dir/seed.tsv") Machines"
 
+  check_no_rollback
+  log "$database: $PREVIOUS_REF cannot start once the new CRDs are applied"
+  check_interrupted
+
   local boot
   for boot in $(seq "$BOOTS"); do
     start_kommodity "$work_dir/kommodity-new" "$run_dir/boot-$boot.log"
     sleep "$SETTLE_SECONDS"
     check_identities "boot-$boot"
+    check_generations "boot-$boot"
     check_versions "boot-$boot"
+    check_migrated "boot-$boot"
 
     if [ "$boot" -eq "$BOOTS" ]; then
       # Applying the same chart and values again must not roll machines either. The chart of this tree does: it
@@ -302,6 +458,7 @@ run_test() {
       sleep "$SETTLE_SECONDS"
       check_identities "reapply"
       check_versions "reapply"
+      check_migrated "reapply"
     fi
 
     stop_kommodity
@@ -309,7 +466,7 @@ run_test() {
   done
 }
 
-require_tools docker go helm jq kubectl
+require_tools docker go helm jq kubectl python3
 
 databases=("$@")
 [ "${#databases[@]}" -gt 0 ] || databases=(sqlite postgres)
