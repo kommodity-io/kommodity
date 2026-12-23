@@ -15,6 +15,9 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	runtimehooksv1 "sigs.k8s.io/cluster-api/api/runtime/hooks/v1alpha1"
+	"sigs.k8s.io/cluster-api/util/conditions"
+	ctrl "sigs.k8s.io/controller-runtime"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const pendingText = "still being inspected"
@@ -118,19 +121,19 @@ func changeRules() map[string]hookCase {
 		"server type alone": {
 			change: func(setup *setup) {
 				setup.newConfig = setup.oldConfig
-				setup.newInfra = map[string]any{imageNameField: "talos-old", typeField: "cax31"}
+				setup.newInfra = map[string]any{imageNameField: "talos-old", typeField: otherServerType}
 				setup.newSet.Spec.Template.Spec.Version = oldKube
 				setup.leader.Spec.Version = newKube
 			},
 			want: replaced,
 		},
 		"server type with versions": {
-			change: func(setup *setup) { setup.newInfra[typeField] = "cax31" },
-			want:   blocked, texts: []string{"split this change", "HCloudMachine type", "TalosConfig strategicPatches"},
+			change: func(setup *setup) { setup.newInfra[typeField] = otherServerType },
+			want:   blocked, texts: []string{splitRefusal, serverTypeRefusal, "TalosConfig strategicPatches"},
 		},
 		"generate type with versions": {
 			change: func(setup *setup) { setup.newConfig.GenerateType = "none" },
-			want:   blocked, texts: []string{"split this change", "TalosConfig generateType"},
+			want:   blocked, texts: []string{splitRefusal, "TalosConfig generateType"},
 		},
 		"no installer image": {
 			change: func(setup *setup) { setup.newConfig.StrategicPatches = nil },
@@ -202,7 +205,7 @@ func machineRules(target func(setup *setup) *clusterv1.Machine) map[string]hookC
 				setup.newConfig = talosConfig(testTalos, setup.images.metal)
 				setup.schematic = inplace.RunningSchematic{}
 			},
-			want: blocked, texts: []string{`platform "metal"`, `"hcloud"`},
+			want: blocked, texts: []string{metalRefusal, `"hcloud"`},
 		},
 		"installer with another version inside": {
 			change: func(setup *setup) {
@@ -244,8 +247,8 @@ func machineRules(target func(setup *setup) *clusterv1.Machine) map[string]hookC
 		"spec already names a refused target, node decides": {
 			change: func(setup *setup) {
 				target(setup).Annotations = map[string]string{inProgress: ""}
-				target(setup).Status.Conditions = append(target(setup).Status.Conditions, condition(clusterv1.MachineUpdatingCondition,
-					metav1.ConditionTrue, clusterv1.MachineInPlaceUpdateBlockedReason, ""))
+				target(setup).Status.Conditions = append(target(setup).Status.Conditions, condition(
+					clusterv1.MachineUpdatingCondition, metav1.ConditionTrue, clusterv1.MachineInPlaceUpdateBlockedReason, ""))
 				target(setup).Spec.Version = "v1.99.0"
 			},
 			want: inPlace,
@@ -403,6 +406,14 @@ func TestWorkersWaitForControlPlane(t *testing.T) {
 			change: func(setup *setup) { setup.leader.Status.Conditions = nil },
 			want:   waits, texts: []string{controlPlaneMachine, "not healthy"},
 		},
+		"OnDelete keeps the nodes older": {
+			change: func(setup *setup) {
+				setup.upgradeControlPlane()
+				setup.useOnDelete()
+			},
+			want: waits, texts: []string{controlPlaneMachine, onDeleteText, "RollingUpdate"},
+		},
+		"OnDelete, nodes upgraded by hand": {change: (*setup).useOnDelete, want: inPlace},
 		"another control plane provider": {
 			change: func(setup *setup) { setup.cluster.Spec.ControlPlaneRef.Kind = "KubeadmControlPlane" },
 			want:   blocked, texts: []string{"KubeadmControlPlane"},
@@ -448,4 +459,87 @@ func TestExtensionsAreServedAfterOptIn(t *testing.T) {
 			assert.Empty(t, names)
 		})
 	}
+}
+
+// useOnDelete gives the control plane the strategy that never updates machines, which it reports as a blocked rollout.
+func (s *setup) useOnDelete() {
+	s.controlPlane.Spec.RolloutStrategy = &controlplanev1.RolloutStrategy{Type: controlplanev1.OnDeleteStrategyType}
+	s.controlPlane.Status.Conditions = []metav1.Condition{condition(
+		string(controlplanev1.MachinesSpecUpToDateCondition), metav1.ConditionFalse, "RolloutBlocked", "OnDelete")}
+}
+
+func TestReplacementBlocked(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range map[string]struct {
+		change func(setup *setup)
+		text   string
+	}{
+		"not opted in": {change: func(setup *setup) {
+			setup.controlPlane.Annotations = nil
+			setup.leader.Status.NodeRef = clusterv1.MachineNodeReference{}
+		}},
+		"no Node": {
+			change: func(setup *setup) { setup.leader.Status.NodeRef = clusterv1.MachineNodeReference{} },
+			text:   "no Node yet",
+		},
+		"another infrastructure provider": {
+			change: func(setup *setup) { setup.leader.Spec.InfrastructureRef.Kind = kindByotMachine },
+			text:   kindByotMachine,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			setup := newSetup(&images{})
+			testCase.change(setup)
+			client, _ := setup.build(t)
+
+			reason, err := client.ForControlPlane().ReplacementBlocked(t.Context(), setup.leader)
+			require.NoError(t, err)
+			assert.Equal(t, testCase.text == "", reason == "")
+			assert.Contains(t, reason, testCase.text)
+		})
+	}
+}
+
+func TestPoolStrategyReconciler(t *testing.T) {
+	t.Parallel()
+
+	const three = int32(3)
+
+	setup := newSetup(&images{})
+	setup.deployment.Spec.Rollout.Strategy.Type = clusterv1.OnDeleteMachineDeploymentStrategyType
+	setup.deployment.Status.Replicas = new(three)
+	setup.deployment.Status.UpToDateReplicas = new(three - 1)
+	setup.deployment.Status.Conditions = []metav1.Condition{
+		condition(clusterv1.AvailableCondition, metav1.ConditionTrue, "Available", ""),
+	}
+	_, client := setup.build(t)
+	reconciler := &inplace.PoolStrategyReconciler{Client: client}
+	key := ctrlclient.ObjectKeyFromObject(setup.deployment)
+
+	reconcile := func() *clusterv1.MachineDeployment {
+		_, err := reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+		require.NoError(t, err)
+
+		deployment := &clusterv1.MachineDeployment{}
+		require.NoError(t, client.Get(t.Context(), key, deployment))
+
+		return deployment
+	}
+
+	deployment := reconcile()
+	held := conditions.Get(deployment, inplace.UpgradeHeldCondition)
+	require.NotNil(t, held)
+	assert.Equal(t, metav1.ConditionTrue, held.Status)
+	assert.Contains(t, held.Message, "1 of 3 machines")
+	assert.Contains(t, held.Message, "OnDelete")
+
+	deployment.Spec.Rollout.Strategy.Type = clusterv1.RollingUpdateMachineDeploymentStrategyType
+	require.NoError(t, client.Update(t.Context(), deployment))
+
+	deployment = reconcile()
+	assert.Nil(t, conditions.Get(deployment, inplace.UpgradeHeldCondition))
+	assert.NotNil(t, conditions.Get(deployment, clusterv1.AvailableCondition))
 }

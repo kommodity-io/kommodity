@@ -42,6 +42,17 @@ const (
 	kindByotMachine   = "ByotMachine"
 	imageNameField    = "imageName"
 	typeField         = "type"
+	specField         = "spec"
+	nameField         = "name"
+	statusField       = "status"
+	metadataField     = "metadata"
+	linuxOS           = "linux"
+	otherServerType   = "cax31"
+	splitRefusal      = "split this change"
+	metalRefusal      = `platform "metal"`
+	serverTypeRefusal = "HCloudMachine type"
+	rollbackText      = "Talos rolled back"
+	onDeleteText      = "strategy type is OnDelete"
 	otherTalos        = "v1.14.8"
 	yes               = "true"
 
@@ -243,7 +254,8 @@ func (s *setup) build(t *testing.T) (*inplace.Client, ctrlclient.Client) {
 	require.NoError(t, bootstrapv1.AddToScheme(scheme))
 
 	client := fake.NewClientBuilder().WithScheme(scheme).
-		WithObjects(s.cluster, s.controlPlane, s.deployment, s.oldSet, s.newSet, s.leader, s.worker).Build()
+		WithObjects(s.cluster, s.controlPlane, s.deployment, s.oldSet, s.newSet, s.leader, s.worker).
+		WithStatusSubresource(s.deployment).Build()
 
 	return inplace.NewClient(inplace.Options{
 		Client:    client,
@@ -267,12 +279,12 @@ func raw(t *testing.T, kind string, group string, spec any, template bool) runti
 
 	if template {
 		kind += "Template"
-		spec = map[string]any{"template": map[string]any{"spec": spec}}
+		spec = map[string]any{"template": map[string]any{specField: spec}}
 	}
 
 	encoded, err := json.Marshal(map[string]any{
 		"apiVersion": group + "/v1beta1", "kind": kind,
-		"metadata": map[string]any{"namespace": namespace, "name": "object"}, "spec": spec,
+		metadataField: map[string]any{"namespace": namespace, nameField: "object"}, specField: spec,
 	})
 	require.NoError(t, err)
 

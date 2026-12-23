@@ -58,11 +58,11 @@ func TestInstallerIndexSelectsArchitecture(t *testing.T) {
 	index := mutate.AppendManifests(empty.Index,
 		mutate.IndexAddendum{
 			Add:      installerImage(t, amd64Kernel, installerUKI(t, metalCmdline)),
-			Platform: &v1.Platform{OS: "linux", Architecture: amd64},
+			Platform: &v1.Platform{OS: linuxOS, Architecture: amd64},
 		},
 		mutate.IndexAddendum{
 			Add:      installerImage(t, arm64Kernel, installerUKI(t, hcloudCmdline)),
-			Platform: &v1.Platform{OS: "linux", Architecture: arm64},
+			Platform: &v1.Platform{OS: linuxOS, Architecture: arm64},
 		})
 	image, digest := registry.push(t, "multi", index)
 	inspector := newInspector(inplace.InspectorOptions{})

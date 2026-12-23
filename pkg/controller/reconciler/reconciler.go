@@ -78,6 +78,13 @@ func SetupReconcilers(ctx context.Context,
 		return fmt.Errorf("failed to setup in-place upgrade marker reconciler: %w", err)
 	}
 
+	if cfg.InPlaceConfig.Enabled {
+		err = (&inplace.PoolStrategyReconciler{Client: (*manager).GetClient()}).SetupWithManager(*manager, controllerOpts)
+		if err != nil {
+			return fmt.Errorf("failed to setup in-place upgrade pool strategy reconciler: %w", err)
+		}
+	}
+
 	err = setUpExtraReconcilers(ctx, cfg, manager, controllerOpts, signingKeyDeps)
 	if err != nil {
 		return fmt.Errorf("failed to setup extra reconcilers: %w", err)

@@ -199,6 +199,36 @@ func (c ControlPlaneCaller) CallExtension(
 	return c.client.call(ctx, request, response)
 }
 
+// ReplacementBlocked returns why a control plane machine must not be replaced, empty if it may be. The provider asks
+// for machines it cannot offer to the CanUpdateMachine hook, and would replace them.
+func (c ControlPlaneCaller) ReplacementBlocked(ctx context.Context, machine *clusterv1.Machine) (string, error) {
+	owner, err := c.client.ownerOf(ctx, machine)
+	if err != nil || !owner.wantsInPlace() {
+		return "", err
+	}
+
+	return whyNotReplaced(owner, machine), nil
+}
+
+func whyNotReplaced(owner owner, machine *clusterv1.Machine) string {
+	err := owner.checkStrategy()
+	if err != nil {
+		return err.Error()
+	}
+
+	_, err = ExpectedPlatform(machine.Spec.InfrastructureRef.Kind)
+	if err != nil {
+		return err.Error()
+	}
+
+	_, err = nodeOf(machine)
+	if err != nil {
+		return err.Error() + ". Delete the Machine to replace it"
+	}
+
+	return "its owner is updated in place only"
+}
+
 // call serves one hook. The request is copied, because it points into the caches of the callers.
 func (c *Client) call(ctx context.Context, request any, response any) error {
 	var result interface {

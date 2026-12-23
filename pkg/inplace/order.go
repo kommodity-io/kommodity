@@ -29,13 +29,12 @@ func (c *Client) checkOrder(ctx context.Context, clusterKey types.NamespacedName
 		return err
 	}
 
-	if controlPlane.Status.ObservedGeneration != controlPlane.Generation {
-		return wait("waiting for the control plane, which has a change that is not processed yet")
-	}
+	onDelete := controlPlane.Spec.RolloutStrategy != nil &&
+		controlPlane.Spec.RolloutStrategy.Type == controlplanev1.OnDeleteStrategyType
 
-	if conditions.IsFalse(controlPlane, string(controlplanev1.MachinesSpecUpToDateCondition)) {
-		return wait("waiting for the control plane to finish its rollout: %s",
-			conditions.GetMessage(controlPlane, string(controlplanev1.MachinesSpecUpToDateCondition)))
+	err = checkControlPlaneRollout(controlPlane, onDelete)
+	if err != nil {
+		return err
 	}
 
 	machines := &clusterv1.MachineList{}
@@ -54,7 +53,7 @@ func (c *Client) checkOrder(ctx context.Context, clusterKey types.NamespacedName
 	}
 
 	for i := range machines.Items {
-		err = checkControlPlaneNode(&machines.Items[i], wanted)
+		err = checkControlPlaneNode(&machines.Items[i], wanted, onDelete)
 		if err != nil {
 			return err
 		}
@@ -119,7 +118,22 @@ func checkControlPlaneTarget(controlPlane *controlplanev1.TalosControlPlane, wan
 	return nil
 }
 
-func checkControlPlaneNode(machine *clusterv1.Machine, wanted Versions) error {
+// checkControlPlaneRollout waits for a rollout that is under way. With OnDelete, outdated machines stay as they are for
+// good, and the versions of the nodes decide. They may have been upgraded by hand.
+func checkControlPlaneRollout(controlPlane *controlplanev1.TalosControlPlane, onDelete bool) error {
+	if controlPlane.Status.ObservedGeneration != controlPlane.Generation {
+		return wait("waiting for the control plane, which has a change that is not processed yet")
+	}
+
+	if !onDelete && conditions.IsFalse(controlPlane, string(controlplanev1.MachinesSpecUpToDateCondition)) {
+		return wait("waiting for the control plane to finish its rollout: %s",
+			conditions.GetMessage(controlPlane, string(controlplanev1.MachinesSpecUpToDateCondition)))
+	}
+
+	return nil
+}
+
+func checkControlPlaneNode(machine *clusterv1.Machine, wanted Versions, onDelete bool) error {
 	if !machine.DeletionTimestamp.IsZero() {
 		return wait("waiting for the control plane: Machine %s is being deleted", machine.Name)
 	}
@@ -141,6 +155,13 @@ func checkControlPlaneNode(machine *clusterv1.Machine, wanted Versions) error {
 		if err != nil {
 			return refuse(ErrInvalidVersion, "Machine %s reports %s %q, which cannot be compared with %s",
 				machine.Name, pair.component, pair.running, pair.wanted)
+		}
+
+		if older && onDelete {
+			return wait("the control plane does not update Machine %s, which runs %s %s while this pool wants %s: "+
+				"its rollout strategy type is %s, set it to %s",
+				machine.Name, pair.component, pair.running, pair.wanted,
+				controlplanev1.OnDeleteStrategyType, controlplanev1.RollingUpdateStrategyType)
 		}
 
 		if older {
