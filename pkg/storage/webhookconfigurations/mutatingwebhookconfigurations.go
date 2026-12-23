@@ -177,7 +177,7 @@ func (mutatingWebhookConfigurationStrategy) Canonicalize(_ runtime.Object) {
 }
 
 // AllowCreateOnUpdate is false for mutatingWebhookConfiguration; this means you may not create one with a PUT request.
-func (mutatingWebhookConfigurationStrategy) AllowCreateOnUpdate() bool {
+func (mutatingWebhookConfigurationStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
@@ -210,6 +210,6 @@ func (mutatingWebhookConfigurationStrategy) WarningsOnUpdate(_ context.Context, 
 
 // AllowUnconditionalUpdate is the default update policy for mutatingWebhookConfiguration objects. Status update should
 // only be allowed if version match.
-func (mutatingWebhookConfigurationStrategy) AllowUnconditionalUpdate() bool {
+func (mutatingWebhookConfigurationStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return false
 }

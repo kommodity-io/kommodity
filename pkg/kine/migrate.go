@@ -151,7 +151,7 @@ func migrateResourceKeys(ctx context.Context, store clientv3.KV, resource string
 	moved := 0
 
 	for _, entry := range resp.Kvs {
-		name := strings.TrimPrefix(string(entry.Key), resourcePrefix)
+		name := strings.TrimPrefix(string(entry.GetKey()), resourcePrefix)
 		if strings.Contains(name, "/") {
 			// Already <namespace>/<name>.
 			continue
@@ -180,17 +180,17 @@ func migrateKey(
 	entry *mvccpb.KeyValue,
 ) (bool, error) {
 	logger := logging.FromContext(ctx)
-	name := strings.TrimPrefix(string(entry.Key), resourcePrefix)
+	name := strings.TrimPrefix(string(entry.GetKey()), resourcePrefix)
 
 	// ownCopy is the key and revision of a copy an earlier attempt made of a
 	// version of the old key that has since changed.
 	var ownCopy copyRef
 
 	for range maxKeyMigrationAttempts {
-		namespace, err := storedNamespace(entry.Value)
+		namespace, err := storedNamespace(entry.GetValue())
 		if err != nil {
 			logger.Warn("Leaving object under its old storage key: no namespace recorded in it",
-				zap.String("key", string(entry.Key)), zap.Error(err))
+				zap.String("key", string(entry.GetKey())), zap.Error(err))
 
 			return false, undoCopy(ctx, store, ownCopy)
 		}
@@ -218,7 +218,7 @@ func migrateKey(
 		entry, ownCopy = changed, copied
 	}
 
-	return false, fmt.Errorf("%w: %s", ErrKeyMigrationConflict, entry.Key)
+	return false, fmt.Errorf("%w: %s", ErrKeyMigrationConflict, entry.GetKey())
 }
 
 // copyRef identifies a copy made at newKey: the revision it was written at.
@@ -238,7 +238,7 @@ func moveKey(
 	newKey string,
 	entry *mvccpb.KeyValue,
 ) (*mvccpb.KeyValue, copyRef, error) {
-	oldKey := string(entry.Key)
+	oldKey := string(entry.GetKey())
 
 	copyRevision, err := copyToNewKey(ctx, store, newKey, entry)
 	if err != nil {
@@ -256,12 +256,12 @@ func moveKey(
 		return nil, copyRef{}, undoCopy(ctx, store, copied)
 	}
 
-	if current.ModRevision != entry.ModRevision {
+	if current.GetModRevision() != entry.GetModRevision() {
 		return current, copied, nil
 	}
 
 	resp, err := store.Txn(ctx).
-		If(clientv3.Compare(clientv3.ModRevision(oldKey), "=", entry.ModRevision)).
+		If(clientv3.Compare(clientv3.ModRevision(oldKey), "=", entry.GetModRevision())).
 		Then(clientv3.OpDelete(oldKey)).
 		Else(clientv3.OpGet(oldKey)).
 		Commit()
@@ -269,7 +269,7 @@ func moveKey(
 		return nil, copyRef{}, fmt.Errorf("failed to delete %s: %w", oldKey, err)
 	}
 
-	if alreadyDeleted(resp, entry.ModRevision) {
+	if alreadyDeleted(resp, entry.GetModRevision()) {
 		return nil, copyRef{}, undoCopy(ctx, store, copied)
 	}
 
@@ -296,22 +296,22 @@ func copyToNewKey(
 	entry *mvccpb.KeyValue,
 ) (int64, error) {
 	target := copyTarget{newKey: newKey, entry: entry}
-	if entry.Lease != 0 {
+	if entry.GetLease() != 0 {
 		// Events expire via a lease; keep them expiring.
-		target.putOpts = []clientv3.OpOption{clientv3.WithLease(clientv3.LeaseID(entry.Lease))}
+		target.putOpts = []clientv3.OpOption{clientv3.WithLease(clientv3.LeaseID(entry.GetLease()))}
 	}
 
 	for range maxKeyMigrationAttempts {
 		created, err := store.Txn(ctx).
 			If(clientv3.Compare(clientv3.ModRevision(newKey), "=", 0)).
-			Then(clientv3.OpPut(newKey, string(entry.Value), target.putOpts...)).
+			Then(clientv3.OpPut(newKey, string(entry.GetValue()), target.putOpts...)).
 			Commit()
 		if err != nil {
 			return 0, fmt.Errorf("failed to create %s: %w", newKey, err)
 		}
 
 		if created.Succeeded {
-			return created.Header.Revision, nil
+			return created.Header.GetRevision(), nil
 		}
 
 		// newKey already exists: an interrupted earlier run or attempt
@@ -350,13 +350,13 @@ func reconcileExisting(
 	target copyTarget,
 	dest *mvccpb.KeyValue,
 ) (int64, bool, error) {
-	if bytes.Equal(dest.Value, target.entry.Value) {
-		return dest.ModRevision, true, nil
+	if bytes.Equal(dest.GetValue(), target.entry.GetValue()) {
+		return dest.GetModRevision(), true, nil
 	}
 
 	updated, err := store.Txn(ctx).
-		If(clientv3.Compare(clientv3.ModRevision(target.newKey), "=", dest.ModRevision)).
-		Then(clientv3.OpPut(target.newKey, string(target.entry.Value), target.putOpts...)).
+		If(clientv3.Compare(clientv3.ModRevision(target.newKey), "=", dest.GetModRevision())).
+		Then(clientv3.OpPut(target.newKey, string(target.entry.GetValue()), target.putOpts...)).
 		Else(clientv3.OpGet(target.newKey)).
 		Commit()
 	if err != nil {
@@ -368,9 +368,9 @@ func reconcileExisting(
 	}
 
 	logging.FromContext(ctx).Info("Replaced a stale copy left by an interrupted storage key migration",
-		zap.String("key", target.newKey), zap.String("sourceKey", string(target.entry.Key)))
+		zap.String("key", target.newKey), zap.String("sourceKey", string(target.entry.GetKey())))
 
-	return updated.Header.Revision, true, nil
+	return updated.Header.GetRevision(), true, nil
 }
 
 // undoCopy deletes a copy this migration made, unless something has written
@@ -422,8 +422,8 @@ func alreadyDeleted(resp *clientv3.TxnResponse, revision int64) bool {
 
 	for _, op := range resp.Responses {
 		deleted := op.GetResponseDeleteRange()
-		if deleted != nil && len(deleted.PrevKvs) > 0 {
-			return deleted.PrevKvs[0].ModRevision != revision
+		if deleted != nil && len(deleted.GetPrevKvs()) > 0 {
+			return deleted.GetPrevKvs()[0].GetModRevision() != revision
 		}
 	}
 
@@ -435,8 +435,8 @@ func alreadyDeleted(resp *clientv3.TxnResponse, revision int64) bool {
 func elseKV(resp *clientv3.TxnResponse) *mvccpb.KeyValue {
 	for _, op := range resp.Responses {
 		rangeResp := op.GetResponseRange()
-		if rangeResp != nil && len(rangeResp.Kvs) > 0 {
-			return rangeResp.Kvs[0]
+		if rangeResp != nil && len(rangeResp.GetKvs()) > 0 {
+			return rangeResp.GetKvs()[0]
 		}
 	}
 

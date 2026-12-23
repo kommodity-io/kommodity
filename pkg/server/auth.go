@@ -10,6 +10,7 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/config"
 	libkapiauth "github.com/kommodity-io/kommodity/pkg/libkapi/auth"
 	"github.com/kommodity-io/kommodity/pkg/storage/selfsubjectaccessreviews"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apiserver/pkg/apis/apiserver"
@@ -55,10 +56,14 @@ func newServiceAccountTokenGetter(config *restclient.Config) (*serviceAccountTok
 	return &serviceAccountTokenGetter{client: client}, nil
 }
 
-func (g *serviceAccountTokenGetter) GetServiceAccount(namespace, name string) (*corev1.ServiceAccount, error) {
+func (g *serviceAccountTokenGetter) GetServiceAccount(
+	ctx context.Context,
+	namespace string,
+	name string,
+) (*corev1.ServiceAccount, error) {
 	serviceAccount, err := g.client.CoreV1().
 		ServiceAccounts(namespace).
-		Get(context.Background(), name, metav1.GetOptions{})
+		Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get service account %s/%s: %w", namespace, name, err)
 	}
@@ -66,15 +71,15 @@ func (g *serviceAccountTokenGetter) GetServiceAccount(namespace, name string) (*
 	return serviceAccount, nil
 }
 
-func (g *serviceAccountTokenGetter) GetPod(_, _ string) (*corev1.Pod, error) {
+func (g *serviceAccountTokenGetter) GetPod(_ context.Context, _, _ string) (*corev1.Pod, error) {
 	// Pods are not stored in Kommodity, return not found
 	return nil, fmt.Errorf("%w: pods", ErrNotSupportedInKommodity)
 }
 
-func (g *serviceAccountTokenGetter) GetSecret(namespace, name string) (*corev1.Secret, error) {
+func (g *serviceAccountTokenGetter) GetSecret(ctx context.Context, namespace, name string) (*corev1.Secret, error) {
 	secret, err := g.client.CoreV1().
 		Secrets(namespace).
-		Get(context.Background(), name, metav1.GetOptions{})
+		Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get secret %s/%s: %w", namespace, name, err)
 	}
@@ -82,7 +87,7 @@ func (g *serviceAccountTokenGetter) GetSecret(namespace, name string) (*corev1.S
 	return secret, nil
 }
 
-func (g *serviceAccountTokenGetter) GetNode(_ string) (*corev1.Node, error) {
+func (g *serviceAccountTokenGetter) GetNode(_ context.Context, _ string) (*corev1.Node, error) {
 	// Nodes are not stored in Kommodity, return not found
 	return nil, fmt.Errorf("%w: node", ErrNotSupportedInKommodity)
 }
@@ -233,7 +238,15 @@ func applyAuth(ctx context.Context, cfg *config.KommodityConfig,
 	rbacSource := &libkapiauth.RBACListerSource{}
 	rbacAuthorizer := upstreamrbac.New(rbacSource, rbacSource, rbacSource, rbacSource)
 
-	config.Authorization.Authorizer = authzunion.New(rbacAuthorizer, &adminAuthorizer{cfg: cfg})
+	authorizer, err := authzunion.New(
+		authzunion.NamedAuthorizer{AuthorizerName: "rbac", Authorizer: rbacAuthorizer},
+		authzunion.NamedAuthorizer{AuthorizerName: "admin", Authorizer: &adminAuthorizer{cfg: cfg}},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build authorizer union: %w", err)
+	}
+
+	config.Authorization.Authorizer = authorizer
 
 	config.Authentication.Authenticator = authunion.New(authenticators...)
 
@@ -275,4 +288,38 @@ func setupServiceAccountAuth(
 	)
 
 	return saAuth, nil
+}
+
+// ConditionsAwareAuthorize implements authorizer.Authorizer for an authorizer
+// that is not conditions-aware.
+func (a adminAuthorizer) ConditionsAwareAuthorize(
+	ctx context.Context,
+	attrs auth.Attributes,
+) auth.ConditionsAwareDecision {
+	return auth.ConditionsAwareDecisionFromParts(a.Authorize(ctx, attrs))
+}
+
+// EvaluateConditions implements authorizer.Authorizer; conditions are never returned, so none can be evaluated.
+func (a adminAuthorizer) EvaluateConditions(
+	_ context.Context,
+	_ auth.ConditionsAwareDecision,
+	_ auth.ConditionsData,
+) (auth.Decision, string, error) {
+	return auth.DecisionDeny, "", auth.ErrorConditionEvaluationNotSupported
+}
+
+// GetValidatingWebhookConfiguration is not supported: tokens bound to webhook configurations are not issued.
+func (g *serviceAccountTokenGetter) GetValidatingWebhookConfiguration(
+	_ context.Context,
+	_ string,
+) (*admissionregistrationv1.ValidatingWebhookConfiguration, error) {
+	return nil, fmt.Errorf("%w: validatingwebhookconfigurations", ErrNotSupportedInKommodity)
+}
+
+// GetMutatingWebhookConfiguration is not supported: tokens bound to webhook configurations are not issued.
+func (g *serviceAccountTokenGetter) GetMutatingWebhookConfiguration(
+	_ context.Context,
+	_ string,
+) (*admissionregistrationv1.MutatingWebhookConfiguration, error) {
+	return nil, fmt.Errorf("%w: mutatingwebhookconfigurations", ErrNotSupportedInKommodity)
 }

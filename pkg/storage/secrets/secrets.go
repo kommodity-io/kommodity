@@ -299,11 +299,11 @@ func validateSecret(secret *corev1.Secret) field.ErrorList {
 func (secretStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowCreateOnUpdate determines if create is allowed on update.
-func (secretStrategy) AllowCreateOnUpdate() bool {
+func (secretStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
 // AllowUnconditionalUpdate determines if update can ignore resource version.
-func (secretStrategy) AllowUnconditionalUpdate() bool {
+func (secretStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }

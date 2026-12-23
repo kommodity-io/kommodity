@@ -6,11 +6,13 @@ import (
 	"strings"
 	"time"
 
-	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
+	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1beta2"
 	"go.uber.org/zap"
-	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientgoclientset "k8s.io/client-go/kubernetes"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	"k8s.io/utils/ptr"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -172,9 +174,9 @@ func getControlPlane(
 	phase := UnknownVersion
 
 	switch {
-	case controlPlane.Status.Ready:
+	case meta.IsStatusConditionTrue(controlPlane.Status.Conditions, clusterv1.AvailableCondition):
 		phase = MachinePhaseRunning
-	case controlPlane.Status.Initialized:
+	case ptr.Deref(controlPlane.Status.Initialization.ControlPlaneInitialized, false):
 		phase = MachinePhaseProvisioning
 	}
 
@@ -183,7 +185,7 @@ func getControlPlane(
 	return &ControlPlaneDetail{
 		Name:            controlPlane.Name,
 		Phase:           phase,
-		Replicas:        &replicas,
+		Replicas:        replicas,
 		HealthyMachines: countHealthyMachines(machines),
 		Machines:        machines,
 	}, nil
@@ -246,7 +248,7 @@ func getMachineDeployments(
 		detail := MachineDeploymentDetail{
 			Name:            deployment.Name,
 			Phase:           phase,
-			Replicas:        &replicas,
+			Replicas:        replicas,
 			MinSize:         minSize,
 			MaxSize:         maxSize,
 			HealthyMachines: countHealthyMachines(machines),
@@ -289,13 +291,13 @@ func groupMachines(machineList *clusterv1.MachineList) (map[string][]MachineDeta
 // machineToDetail converts a CAPI Machine into a UI MachineDetail.
 func machineToDetail(machine *clusterv1.Machine) MachineDetail {
 	nodeName := UnknownVersion
-	if machine.Status.NodeRef != nil {
+	if machine.Status.NodeRef.IsDefined() {
 		nodeName = machine.Status.NodeRef.Name
 	}
 
 	kubernetesVersion := UnknownVersion
-	if machine.Spec.Version != nil {
-		kubernetesVersion = *machine.Spec.Version
+	if machine.Spec.Version != "" {
+		kubernetesVersion = machine.Spec.Version
 	}
 
 	phase := machine.Status.Phase
@@ -305,8 +307,8 @@ func machineToDetail(machine *clusterv1.Machine) MachineDetail {
 
 	// No failureDomain means the pool has no zones set; the provider uses its default zone.
 	zone := "—"
-	if machine.Spec.FailureDomain != nil && *machine.Spec.FailureDomain != "" {
-		zone = *machine.Spec.FailureDomain
+	if machine.Spec.FailureDomain != "" {
+		zone = machine.Spec.FailureDomain
 	}
 
 	return MachineDetail{
@@ -324,10 +326,10 @@ func machineToDetail(machine *clusterv1.Machine) MachineDetail {
 
 // displayConditionTypes returns the condition types surfaced in the UI tooltip,
 // in display order.
-func displayConditionTypes() []clusterv1.ConditionType {
-	return []clusterv1.ConditionType{
+func displayConditionTypes() []string {
+	return []string{
 		clusterv1.ReadyCondition,
-		clusterv1.BootstrapReadyCondition,
+		clusterv1.MachineBootstrapConfigReadyCondition,
 		clusterv1.InfrastructureReadyCondition,
 		clusterv1.MachineNodeHealthyCondition,
 		clusterv1.MachineHealthCheckSucceededCondition,
@@ -338,7 +340,7 @@ func displayConditionTypes() []clusterv1.ConditionType {
 // preserving the order defined by displayConditionTypes. Missing conditions are
 // rendered with status "Unknown".
 func extractDisplayConditions(machine *clusterv1.Machine) []MachineConditionDetail {
-	found := make(map[clusterv1.ConditionType]*clusterv1.Condition, len(machine.Status.Conditions))
+	found := make(map[string]*metav1.Condition, len(machine.Status.Conditions))
 
 	for i := range machine.Status.Conditions {
 		cond := &machine.Status.Conditions[i]
@@ -352,15 +354,15 @@ func extractDisplayConditions(machine *clusterv1.Machine) []MachineConditionDeta
 		cond, ok := found[condType]
 		if !ok {
 			result = append(result, MachineConditionDetail{
-				Type:   string(condType),
-				Status: string(corev1.ConditionUnknown),
+				Type:   condType,
+				Status: string(metav1.ConditionUnknown),
 			})
 
 			continue
 		}
 
 		result = append(result, MachineConditionDetail{
-			Type:   string(condType),
+			Type:   condType,
 			Status: string(cond.Status),
 		})
 	}
@@ -377,7 +379,7 @@ type healthSummary struct {
 
 // summarizeHealthConditions walks machine conditions and aggregates those relevant to health.
 func summarizeHealthConditions(machine *clusterv1.Machine) healthSummary {
-	relevant := map[clusterv1.ConditionType]bool{
+	relevant := map[string]bool{
 		clusterv1.MachineHealthCheckSucceededCondition: true,
 		clusterv1.MachineNodeHealthyCondition:          true,
 	}
@@ -391,11 +393,11 @@ func summarizeHealthConditions(machine *clusterv1.Machine) healthSummary {
 		}
 
 		switch cond.Status {
-		case corev1.ConditionFalse:
+		case metav1.ConditionFalse:
 			summary.hasFalse = true
-		case corev1.ConditionUnknown:
+		case metav1.ConditionUnknown:
 			summary.hasUnknown = true
-		case corev1.ConditionTrue:
+		case metav1.ConditionTrue:
 			summary.hasTrue = true
 		}
 	}

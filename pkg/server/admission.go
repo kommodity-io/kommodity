@@ -31,7 +31,7 @@ func applyAdmission(genericServerConfig *genericapiserver.RecommendedConfig,
 	admissionOpts.DisablePlugins = []string{validating.PluginName, mutating.PluginName}
 
 	err = admissionOpts.ApplyTo(&genericServerConfig.Config, genericServerConfig.SharedInformerFactory,
-		kubeClient, dynamicClient, genericServerConfig.FeatureGate, webhookInitializer)
+		kubeClient, dynamicClient, genericServerConfig.FeatureGate, genericServerConfig.EffectiveVersion, webhookInitializer)
 	if err != nil {
 		return fmt.Errorf("apply admission (main server): %w", err)
 	}

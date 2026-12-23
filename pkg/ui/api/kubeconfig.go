@@ -188,11 +188,11 @@ func getOIDCConfigFromCluster(
 	}
 
 	// Extract OIDC settings from cluster.apiServer.extraArgs
-	if provider.Cluster() == nil || provider.Cluster().APIServer() == nil {
+	if provider.K8sAPIServerConfig() == nil {
 		return nil, ErrOIDCNotConfigured
 	}
 
-	extraArgs := provider.Cluster().APIServer().ExtraArgs()
+	extraArgs := provider.K8sAPIServerConfig().ExtraArgs()
 	if extraArgs == nil {
 		return nil, ErrOIDCNotConfigured
 	}

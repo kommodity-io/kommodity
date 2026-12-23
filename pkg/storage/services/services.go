@@ -208,11 +208,11 @@ func (serviceStrategy) ValidateUpdate(_ context.Context, obj, old runtime.Object
 func (serviceStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowCreateOnUpdate determines if create is allowed on update.
-func (serviceStrategy) AllowCreateOnUpdate() bool {
+func (serviceStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return true
 }
 
 // AllowUnconditionalUpdate determines if update can ignore resource version.
-func (serviceStrategy) AllowUnconditionalUpdate() bool {
+func (serviceStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }

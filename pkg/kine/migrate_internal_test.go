@@ -82,7 +82,7 @@ func TestMigrateKeyResolvesConflictingCopies(t *testing.T) {
 			assert.True(t, moved)
 
 			assert.Nil(t, get(ctx, t, client, testLegacyKey))
-			assert.JSONEq(t, test.wantValue, string(get(ctx, t, client, testNewKey).Value))
+			assert.JSONEq(t, test.wantValue, string(get(ctx, t, client, testNewKey).GetValue()))
 		})
 	}
 }
@@ -104,7 +104,7 @@ func TestMigrateKeyMovesUpdatesMadeDuringTheMove(t *testing.T) {
 	assert.True(t, moved)
 
 	assert.Nil(t, get(ctx, t, client, testLegacyKey))
-	assert.JSONEq(t, testObject("2"), string(get(ctx, t, client, testNewKey).Value))
+	assert.JSONEq(t, testObject("2"), string(get(ctx, t, client, testNewKey).GetValue()))
 }
 
 // TestMigrateKeyUndoesCopyOfDeletedObject: an older replica deletes the
@@ -148,7 +148,7 @@ func TestMigrateKeyFollowsNamespaceChange(t *testing.T) {
 
 	assert.Nil(t, get(ctx, t, client, testLegacyKey))
 	assert.Nil(t, get(ctx, t, client, testNewKey), "the replaced object's copy must be undone")
-	assert.JSONEq(t, otherNamespace, string(get(ctx, t, client, testResourcePrefix+"team-b/app-config").Value))
+	assert.JSONEq(t, otherNamespace, string(get(ctx, t, client, testResourcePrefix+"team-b/app-config").GetValue()))
 }
 
 // TestMigrateKeyHandlesWritesJustBeforeTheDelete: an older replica writes the
@@ -197,7 +197,7 @@ func TestMigrateKeyHandlesWritesJustBeforeTheDelete(t *testing.T) {
 		assert.True(t, moved)
 
 		assert.Nil(t, get(ctx, t, client, testLegacyKey))
-		assert.JSONEq(t, testObject("2"), string(get(ctx, t, client, testNewKey).Value))
+		assert.JSONEq(t, testObject("2"), string(get(ctx, t, client, testNewKey).GetValue()))
 	})
 }
 
@@ -315,7 +315,7 @@ func TestAlreadyDeletedWithKine(t *testing.T) {
 
 	deleteAt := func() *clientv3.TxnResponse {
 		resp, err := client.Txn(ctx).
-			If(clientv3.Compare(clientv3.ModRevision(testLegacyKey), "=", entry.ModRevision)).
+			If(clientv3.Compare(clientv3.ModRevision(testLegacyKey), "=", entry.GetModRevision())).
 			Then(clientv3.OpDelete(testLegacyKey)).
 			Else(clientv3.OpGet(testLegacyKey)).
 			Commit()
@@ -326,8 +326,8 @@ func TestAlreadyDeletedWithKine(t *testing.T) {
 
 	first := deleteAt()
 	require.True(t, first.Succeeded)
-	assert.False(t, alreadyDeleted(first, entry.ModRevision), "a genuine delete must not look like a missing key")
-	assert.True(t, alreadyDeleted(deleteAt(), entry.ModRevision), "the already deleted key must be detected")
+	assert.False(t, alreadyDeleted(first, entry.GetModRevision()), "a genuine delete must not look like a missing key")
+	assert.True(t, alreadyDeleted(deleteAt(), entry.GetModRevision()), "the already deleted key must be detected")
 }
 
 func TestMigrationLockSerializesHolders(t *testing.T) {
@@ -524,8 +524,8 @@ func TestMigrationRunsOnlyOnce(t *testing.T) {
 	create(ctx, t, client, testLegacyKey, testObject("regenerated"))
 	require.NoError(t, migrateNamespacedKeysWithLock(ctx, cfg, fastLockSettings(migrationLockTTLSeconds)))
 
-	assert.Equal(t, testObject("1"), string(get(ctx, t, client, testNewKey).Value))
-	assert.Equal(t, testObject("regenerated"), string(get(ctx, t, client, testLegacyKey).Value))
+	assert.Equal(t, testObject("1"), string(get(ctx, t, client, testNewKey).GetValue()))
+	assert.Equal(t, testObject("regenerated"), string(get(ctx, t, client, testLegacyKey).GetValue()))
 }
 
 func startTestKine(ctx context.Context, t *testing.T) *clientv3.Client {
@@ -562,10 +562,10 @@ func create(ctx context.Context, t *testing.T, client *clientv3.Client, key stri
 func update(ctx context.Context, t *testing.T, client *clientv3.Client, entry *mvccpb.KeyValue, value string) {
 	t.Helper()
 
-	key := string(entry.Key)
+	key := string(entry.GetKey())
 
 	resp, err := client.Txn(ctx).
-		If(clientv3.Compare(clientv3.ModRevision(key), "=", entry.ModRevision)).
+		If(clientv3.Compare(clientv3.ModRevision(key), "=", entry.GetModRevision())).
 		Then(clientv3.OpPut(key, value)).
 		Else(clientv3.OpGet(key)).
 		Commit()
@@ -576,10 +576,10 @@ func update(ctx context.Context, t *testing.T, client *clientv3.Client, entry *m
 func remove(ctx context.Context, t *testing.T, client *clientv3.Client, entry *mvccpb.KeyValue) {
 	t.Helper()
 
-	key := string(entry.Key)
+	key := string(entry.GetKey())
 
 	resp, err := client.Txn(ctx).
-		If(clientv3.Compare(clientv3.ModRevision(key), "=", entry.ModRevision)).
+		If(clientv3.Compare(clientv3.ModRevision(key), "=", entry.GetModRevision())).
 		Then(clientv3.OpDelete(key)).
 		Else(clientv3.OpGet(key)).
 		Commit()

@@ -149,7 +149,7 @@ func setupHCloudMachineWithManager(
 		APIReader:           manager.GetAPIReader(),
 		RateLimitWaitTime:   hetznerRateLimitWaitTime,
 		HCloudClientFactory: hcloudClientFactory,
-		SSHClientFactory:    sshclient.NewFactory(),
+		SSHClientFactory:    sshclient.NewFactory(ctx),
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup HCloudMachine reconciler: %w", err)

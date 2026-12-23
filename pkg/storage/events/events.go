@@ -211,12 +211,12 @@ func (eventStrategy) ValidateUpdate(ctx context.Context, obj, old runtime.Object
 func (eventStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowCreateOnUpdate determines if create is allowed on update.
-func (eventStrategy) AllowCreateOnUpdate() bool {
+func (eventStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return true
 }
 
 // AllowUnconditionalUpdate determines if update can ignore resource version.
-func (eventStrategy) AllowUnconditionalUpdate() bool {
+func (eventStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }
 

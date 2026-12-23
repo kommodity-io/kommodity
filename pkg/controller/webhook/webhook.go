@@ -16,6 +16,8 @@ func SetupWebhooks(ctx context.Context,
 	clusterCache clustercache.ClusterCache) error {
 	logger := logging.FromContext(ctx)
 
+	setupAPIVersionGetters((*manager).GetRESTMapper())
+
 	// CAPI webhooks
 
 	logger.Info("Setting up CAPI webhooks")

@@ -5,13 +5,13 @@ providers:
     go_module: sigs.k8s.io/cluster-api
     file_name: infrastructure-components-development.yaml
     filter: select(.kind == "CustomResourceDefinition")
+    # CAPI 1.15 removed the Docker* kinds. The Dev* kinds with the docker backend replace them.
     scheme_locations:
       - test/infrastructure/docker/api/v1beta1
+      - test/infrastructure/docker/api/v1beta2
     deny_list:
-      - DevCluster
-      - DevClusterTemplate
-      - DevMachine
-      - DevMachineTemplate
+      - DevMachinePool
+      - DevMachinePoolTemplate
   - name: capi
     provider: capi
     repository: kubernetes-sigs/cluster-api
@@ -19,29 +19,42 @@ providers:
     file_name: core-components.yaml
     filter: select(.kind == "CustomResourceDefinition")
     scheme_locations:
-      - api/v1beta1
+      - api/core/v1beta1
+      - api/core/v1beta2
       - api/addons/v1beta1
-      - exp/api/v1beta1
-      - exp/runtime/api/v1alpha1
+      - api/addons/v1beta2
+      - api/ipam/v1alpha1
+      - api/ipam/v1beta1
+      - api/ipam/v1beta2
+      - api/runtime/v1alpha1
+      - api/runtime/v1beta2
     webhooks:
-      - config/webhook/manifests.yaml
+      - core/config/webhook/manifests.yaml
   - name: cabpt
     provider: talos
-    repository: siderolabs/cluster-api-bootstrap-provider-talos
+    repository: sidero-community/cluster-api-bootstrap-provider-talos
+    go_module: github.com/siderolabs/cluster-api-bootstrap-provider-talos
     file_name: bootstrap-components.yaml
-    filter: select(.kind == "CustomResourceDefinition")
+    # v0.13.0 stopped serving v1alpha3. The kommodity-cluster chart still writes it, so keep it
+    # served for one release.
+    filter: select(.kind == "CustomResourceDefinition") | (.spec.versions[] | select(.name == "v1alpha3") | .served) = true
     scheme_locations:
-      - api/v1alpha2
       - api/v1alpha3
+      - api/v1beta1
+      - api/v1beta2
     webhooks:
       - config/webhook/manifests.yaml
   - name: cacppt
     provider: talos
-    repository: siderolabs/cluster-api-control-plane-provider-talos
+    repository: sidero-community/cluster-api-control-plane-provider-talos
+    go_module: github.com/siderolabs/cluster-api-control-plane-provider-talos
     file_name: control-plane-components.yaml
-    filter: select(.kind == "CustomResourceDefinition")
+    # Served for one release, see cabpt.
+    filter: select(.kind == "CustomResourceDefinition") | (.spec.versions[] | select(.name == "v1alpha3") | .served) = true
     scheme_locations:
       - api/v1alpha3
+      - api/v1beta1
+      - api/v1beta2
     webhooks:
       - config/webhook/manifests.yaml
   - name: scw
@@ -55,6 +68,7 @@ providers:
       - ScalewayManagedMachinePool
     scheme_locations:
       - api/v1alpha1
+      - api/v1alpha2
   - name: capz
     provider: azure
     repository: kubernetes-sigs/cluster-api-provider-azure
@@ -64,6 +78,9 @@ providers:
     # Managed resources and AzureCluster kinds are not needed
     filter: select(.kind == "CustomResourceDefinition") | select([.spec.versions[] | select(.deprecated != true)] | length > 0) | .spec.versions |= map(select(.deprecated != true))
     deny_list:
+      - AROCluster
+      - AROControlPlane
+      - AROMachinePool
       - AzureASOManagedCluster
       - AzureASOManagedClusterTemplate
       - AzureASOManagedControlPlane
@@ -114,8 +131,11 @@ providers:
     provider: byot
     repository: kommodity-io/cluster-api-provider-bringyourowntalos
     go_module: github.com/kommodity-io/cluster-api-provider-bringyourowntalos
-    file_name: infrastructure-components.yaml
-    filter: select(.kind == "CustomResourceDefinition")
+    crd_paths:
+      - config/crd/infrastructure.cluster.x-k8s.io_byotclusters.yaml
+      - config/crd/infrastructure.cluster.x-k8s.io_byothosts.yaml
+      - config/crd/infrastructure.cluster.x-k8s.io_byotmachines.yaml
+      - config/crd/infrastructure.cluster.x-k8s.io_byotmachinetemplates.yaml
     scheme_locations:
       - api/v1alpha1
   - name: kubevirt
@@ -138,9 +158,8 @@ providers:
     go_module: kubevirt.io/containerized-data-importer-api/pkg/apis
     scheme_locations:
       - core/v1beta1
-  # The pinned CAPH tag has no GitHub release asset, so the cloud (hcloud) CRDs
-  # are fetched individually from the git tag via crd_paths. Bare-metal (Robot)
-  # kinds are intentionally not listed.
+  # Only the cloud (hcloud) CRDs are listed. HetznerBareMetalMachine is the one
+  # bare-metal (Robot) kind: the HetznerCluster controller lists it.
   - name: caph
     provider: hetzner
     repository: syself/cluster-api-provider-hetzner
@@ -152,5 +171,6 @@ providers:
       - config/crd/bases/infrastructure.cluster.x-k8s.io_hcloudmachinetemplates.yaml
       - config/crd/bases/infrastructure.cluster.x-k8s.io_hcloudremediations.yaml
       - config/crd/bases/infrastructure.cluster.x-k8s.io_hcloudremediationtemplates.yaml
+      - config/crd/bases/infrastructure.cluster.x-k8s.io_hetznerbaremetalmachines.yaml
     scheme_locations:
       - api/v1beta1

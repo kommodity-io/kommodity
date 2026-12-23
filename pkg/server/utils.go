@@ -106,7 +106,7 @@ func mapInternalAliases(scheme *runtime.Scheme) {
 	add("Event", gvCoreInternal, &corev1.Event{})
 	add("Namespace", gvCoreInternal, &corev1.Namespace{})
 	add("Service", gvCoreInternal, &corev1.Service{})
-	add("Endpoints", gvCoreInternal, &corev1.Endpoints{})
+	add("Endpoints", gvCoreInternal, &corev1.Endpoints{}) //nolint:staticcheck // Still served.
 	add("ServiceAccount", gvCoreInternal, &corev1.ServiceAccount{})
 
 	add("ConfigMapList", gvCoreInternal, &corev1.ConfigMapList{})

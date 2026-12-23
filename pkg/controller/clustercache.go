@@ -5,9 +5,12 @@ import (
 	"fmt"
 
 	"github.com/kommodity-io/kommodity/pkg/controller/index"
-	kubeindex "sigs.k8s.io/cluster-api/api/v1beta1/index"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
+	kubeindex "sigs.k8s.io/cluster-api/util/index"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 )
 
@@ -28,6 +31,17 @@ func setupClusterCacheWithManager(ctx context.Context, manager ctrl.Manager,
 		},
 		Client: clustercache.ClientOptions{
 			UserAgent: "kommodity-clustercache",
+			// CAPI and the Talos control plane provider share this cache. Read the large or
+			// sensitive kinds directly, as the control plane provider did with its own tracker.
+			Cache: clustercache.ClientCacheOptions{
+				DisableFor: []client.Object{
+					&corev1.ConfigMap{},
+					&corev1.Secret{},
+					&corev1.Pod{},
+					&appsv1.Deployment{},
+					&appsv1.DaemonSet{},
+				},
+			},
 		},
 	}, opt)
 	if err != nil {

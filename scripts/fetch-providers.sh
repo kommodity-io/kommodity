@@ -14,32 +14,35 @@ for i in $(seq 0 $((count - 1))); do
   file=$(yq ".providers[$i].file_name" "$yq_path")
   filter=$(yq -r ".providers[$i].filter" "$yq_path")
 
-  # Resolve the provider version from the module graph
-  if [ -n "$go_module" ] && [ "$go_module" != "null" ]; then
-    version=$(go mod graph | awk '{print $2}' | grep -F "${go_module}@" | head -n1 | awk -F'@' '{print $2}')
-  else
-    version=$(go mod graph | awk '{print $2}' | grep -F "/${repo}@" | head -n1 | awk -F'@' '{print $2}')
+  # Resolve the version and source directory from the module graph. For a module
+  # replaced by a patched fork, .Version is the upstream release the fork is based
+  # on: release assets come from that release. Files listed in crd_paths and
+  # webhooks are read from .Dir, which is the fork.
+  module="$go_module"
+  if [ -z "$module" ] || [ "$module" == "null" ]; then
+    module="github.com/${repo}"
   fi
 
+  version=$(go list -mod=mod -m -f '{{.Version}}' "$module" 2>/dev/null)
+  module_dir=$(go list -mod=mod -m -f '{{.Dir}}' "$module" 2>/dev/null)
+
   if [ -z "$version" ]; then
-    echo "Could not resolve version for $name (go_module='$go_module', repo='$repo'). Skipping."
+    echo "Could not resolve version for $name (module='$module'). Skipping."
     continue
   fi
 
-  # Fetch CRD manifests, either from individual files at the git tag (crd_paths)
-  # or from a release asset (file_name).
+  # Get CRD manifests, either from individual files in the module (crd_paths) or
+  # from a release asset (file_name).
   crd_count=$(yq ".providers[$i].crd_paths | length" "$yq_path")
   if [ "$crd_count" != "null" ] && [ "$crd_count" -gt 0 ]; then
     for j in $(seq 0 $((crd_count - 1))); do
       crd_path=$(yq -r ".providers[$i].crd_paths[$j]" "$yq_path")
-      crd_url="https://raw.githubusercontent.com/${repo}/refs/tags/${version}/${crd_path}"
 
-      echo "Fetching CRD manifest from $crd_url"
+      echo "Reading CRD manifest $crd_path from $module $version"
 
       # Raw CRD bases lack the Cluster API contract label added by kustomize at
       # release time, so stamp it with all served API versions of the CRD.
-      curl -sL "$crd_url" |
-        yq '.metadata.labels."cluster.x-k8s.io/v1beta1" = ([.spec.versions[].name] | join("_"))' |
+      yq '.metadata.labels."cluster.x-k8s.io/v1beta1" = ([.spec.versions[].name] | join("_"))' "${module_dir}/${crd_path}" |
         yq -s '"pkg/provider/crds/\(.spec.names.kind).yaml"'
     done
   elif [ "$file" == "null" ]; then
@@ -50,7 +53,7 @@ for i in $(seq 0 $((count - 1))); do
 
     echo "Fetching from $url with filter $filter"
 
-    curl -sL "$url" -o "pkg/provider/${name}.yaml"
+    curl -fsSL "$url" -o "pkg/provider/${name}.yaml"
 
     if [ -n "$filter" ]; then
       yq eval "$filter" "pkg/provider/${name}.yaml" | yq -s '"pkg/provider/crds/\(.spec.names.kind).yaml"'
@@ -69,23 +72,16 @@ for i in $(seq 0 $((count - 1))); do
 
   rm -f "pkg/provider/${name}.yaml"
 
-  # Fetch webhooks if present
+  # Read webhooks if present
   webhook_count=$(yq ".providers[$i].webhooks | length" "$yq_path")
   if [ "$webhook_count" != "null" ] && [ "$webhook_count" -gt 0 ]; then
     for j in $(seq 0 $((webhook_count - 1))); do
       webhook_path=$(yq -r ".providers[$i].webhooks[$j]" "$yq_path")
 
-      # Compose raw github URL for webhook manifest
-      webhook_url="https://raw.githubusercontent.com/${repo}/refs/tags/${version}/${webhook_path}"
-
-      echo "Fetching webhook manifest from $webhook_url"
-
-      curl -sL "$webhook_url" -o "pkg/provider/${name}-webhook.yaml"
+      echo "Reading webhook manifest $webhook_path from $module $version"
 
       # Split webhook manifest into individual YAMLs
-      yq '(.metadata.name |= "'${name}'-" + .)' "pkg/provider/${name}-webhook.yaml" | yq -s '"pkg/provider/webhooks/\(.metadata.name).yaml"'
-
-      rm -f "pkg/provider/${name}-webhook.yaml"
+      yq '(.metadata.name |= "'${name}'-" + .)' "${module_dir}/${webhook_path}" | yq -s '"pkg/provider/webhooks/\(.metadata.name).yaml"'
     done
   fi
 done

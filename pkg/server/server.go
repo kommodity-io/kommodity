@@ -9,7 +9,6 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/kine"
 	"github.com/kommodity-io/kommodity/pkg/logging"
-	generatedopenapi "github.com/kommodity-io/kommodity/pkg/openapi"
 	"github.com/kommodity-io/kommodity/pkg/provider"
 	"github.com/kommodity-io/kommodity/pkg/storage/configmaps"
 	"github.com/kommodity-io/kommodity/pkg/storage/endpoints"
@@ -28,9 +27,9 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	auth "k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	auth "k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apiserver/pkg/registry/rest"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	aggregatorapiserver "k8s.io/kube-aggregator/pkg/apiserver"
@@ -49,16 +48,9 @@ const (
 func New(ctx context.Context, cfg *config.KommodityConfig) (*aggregatorapiserver.APIAggregator, error) {
 	logger := logging.FromContext(ctx)
 
-	logger.Info("Setting up Open API Specs")
-
-	openAPISpec, err := generatedopenapi.NewOpenAPISpec()
-	if err != nil {
-		return nil, fmt.Errorf("failed to extract desired OpenAPI spec for server: %w", err)
-	}
-
 	scheme := runtime.NewScheme()
 
-	err = enhanceScheme(scheme)
+	err := enhanceScheme(scheme)
 	if err != nil {
 		return nil, fmt.Errorf("failed to enhance local scheme: %w", err)
 	}
@@ -77,7 +69,7 @@ func New(ctx context.Context, cfg *config.KommodityConfig) (*aggregatorapiserver
 
 	codecs := serializer.NewCodecFactory(scheme)
 
-	genericServerConfig, signingKey, err := setupAPIServerConfig(ctx, cfg, openAPISpec, scheme, codecs)
+	genericServerConfig, signingKey, err := setupAPIServerConfig(ctx, cfg, scheme, codecs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup config for the generic api server: %w", err)
 	}

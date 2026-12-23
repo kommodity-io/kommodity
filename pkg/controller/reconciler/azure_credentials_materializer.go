@@ -13,7 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	infrav1 "sigs.k8s.io/cluster-api-provider-azure/api/v1beta1"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util/predicates"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -429,7 +429,7 @@ func (r *AzureCredentialMaterializer) identitySecretMatches(
 // isAzureCluster reports whether a CAPI Cluster's infrastructureRef points at an
 // AzureCluster.
 func isAzureCluster(cluster *clusterv1.Cluster) bool {
-	return cluster.Spec.InfrastructureRef != nil && cluster.Spec.InfrastructureRef.Kind == azureInfraKind
+	return cluster.Spec.InfrastructureRef.Kind == azureInfraKind
 }
 
 // identityRefKey resolves the namespaced name of an AzureCluster's identity,

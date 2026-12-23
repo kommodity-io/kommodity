@@ -21,7 +21,7 @@ import (
 	clientgoinformers "k8s.io/client-go/informers"
 	clientgoclientset "k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
-	componentbaseversion "k8s.io/component-base/version"
+	componentbaseversion "k8s.io/apiserver/pkg/util/compatibility"
 	openapicommon "k8s.io/kube-openapi/pkg/common"
 	kubernetesopenapi "k8s.io/kubernetes/pkg/generated/openapi"
 )
@@ -64,7 +64,7 @@ func SetupAPIServerConfig(addr string,
 	// generated definitions for the standard Kubernetes types with
 	// apiextensions-apiserver's own.
 	genericServerConfig.OpenAPIV3Config = genericapiserver.DefaultOpenAPIV3Config(
-		mergedOpenAPIDefinitions, apiserveropenapi.NewDefinitionNamer(scheme))
+		MergedOpenAPIDefinitions, apiserveropenapi.NewDefinitionNamer(scheme))
 
 	loopbackConfig, err := newLoopbackClientConfig(addr)
 	if err != nil {
@@ -123,10 +123,10 @@ func newDelegateConfig(
 	return delegate
 }
 
-// mergedOpenAPIDefinitions combines the generated OpenAPI definitions for the
+// MergedOpenAPIDefinitions combines the generated OpenAPI definitions for the
 // standard Kubernetes types (k8s.io/kubernetes/pkg/generated/openapi) with
 // apiextensions-apiserver's own (k8s.io/apiextensions-apiserver/pkg/generated/openapi).
-func mergedOpenAPIDefinitions(ref openapicommon.ReferenceCallback) map[string]openapicommon.OpenAPIDefinition {
+func MergedOpenAPIDefinitions(ref openapicommon.ReferenceCallback) map[string]openapicommon.OpenAPIDefinition {
 	defs := kubernetesopenapi.GetOpenAPIDefinitions(ref)
 	maps.Copy(defs, apiextensionsopenapi.GetOpenAPIDefinitions(ref))
 

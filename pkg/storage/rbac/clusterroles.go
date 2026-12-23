@@ -10,7 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/validation"
-	k8spath "k8s.io/apimachinery/pkg/api/validation/path"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1validation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
@@ -114,7 +114,7 @@ func (clusterRoleStrategy) NamespaceScoped() bool {
 }
 
 // AllowCreateOnUpdate is false for ClusterRoles.
-func (clusterRoleStrategy) AllowCreateOnUpdate() bool {
+func (clusterRoleStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
@@ -244,10 +244,10 @@ func (r clusterRoleStrategy) ValidateUpdate(ctx context.Context, obj, old runtim
 func (clusterRoleStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowUnconditionalUpdate is false for ClusterRoles.
-func (clusterRoleStrategy) AllowUnconditionalUpdate() bool {
+func (clusterRoleStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return false
 }
 
 func validateClusterRoleName(name string, _ bool) []string {
-	return k8spath.IsValidPathSegmentName(name)
+	return content.IsPathSegmentName(name)
 }

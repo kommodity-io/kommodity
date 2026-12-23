@@ -172,7 +172,7 @@ func (validatingWebhookConfigurationStrategy) Canonicalize(_ runtime.Object) {
 }
 
 // AllowCreateOnUpdate is false for mutatingWebhookConfiguration; this means you may not create one with a PUT request.
-func (validatingWebhookConfigurationStrategy) AllowCreateOnUpdate() bool {
+func (validatingWebhookConfigurationStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
@@ -206,6 +206,6 @@ func (validatingWebhookConfigurationStrategy) WarningsOnUpdate(_ context.Context
 
 // AllowUnconditionalUpdate is the default update policy for validatingWebhookConfigurationStrategy objects.
 // Status update should only be allowed if version match.
-func (validatingWebhookConfigurationStrategy) AllowUnconditionalUpdate() bool {
+func (validatingWebhookConfigurationStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return false
 }

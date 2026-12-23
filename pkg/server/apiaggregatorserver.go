@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/controller"
 	"github.com/kommodity-io/kommodity/pkg/controller/reconciler"
+	"github.com/kommodity-io/kommodity/pkg/install"
 	"github.com/kommodity-io/kommodity/pkg/kine"
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"github.com/kommodity-io/kommodity/pkg/provider"
@@ -28,6 +28,7 @@ import (
 	v1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	restclient "k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/klog/v2"
 	apiregistrationv1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
 	aggregatorapiserver "k8s.io/kube-aggregator/pkg/apiserver"
 	apiregistrationclient "k8s.io/kube-aggregator/pkg/client/clientset_generated/clientset/typed/apiregistration/v1"
@@ -366,6 +367,7 @@ func startTokenControllerHook(
 		}
 
 		tokenController, err := controllersa.NewTokensController(
+			klog.Background(),
 			genericServerConfig.SharedInformerFactory.Core().V1().ServiceAccounts(),
 			genericServerConfig.SharedInformerFactory.Core().V1().Secrets(),
 			kubeClient,
@@ -490,5 +492,11 @@ func setupAPIAggregatorConfig(
 
 	return &aggregatorapiserver.Config{
 		GenericConfig: aggregatorGenericConfig,
+		ExtraConfig: aggregatorapiserver.ExtraConfig{
+			// This controller watches EndpointSlices in newer Kubernetes, which Kommodity does
+			// not store, and /readyz fails until that watch syncs. It only probes APIServices
+			// backed by a Service. Kommodity cannot proxy to those: it sets no ServiceResolver.
+			DisableRemoteAvailableConditionController: true,
+		},
 	}, nil
 }

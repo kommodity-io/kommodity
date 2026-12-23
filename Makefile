@@ -119,9 +119,6 @@ lint-fix: ## Run the linter and fix issues.
 
 generate: fetch-providers ## Run code generation.
 	go generate ./...
-	# openapi-gen has a bug where it strips the spec import from
-	# intstr/zz_generated.openapi.go for method-driven types like IntOrString.
-	git checkout -- pkg/openapi/intstr/zz_generated.openapi.go
 
 .PHONY: teardown
 teardown: compose-down ## Tear down the local development environment.
@@ -158,6 +155,10 @@ run-kubevirt-integration-test: ## Runs KubeVirt integration tests (requires Dock
 .PHONY: run-byot-integration-test
 run-byot-integration-test: ## Runs BYOT integration tests (requires Docker)
 	cd pkg/test && go test -run 'TestByotCluster' -v -timeout 60m -parallel 2
+
+.PHONY: run-migration-test
+run-migration-test: ## Seeds a database with the previous release and boots this tree on it (requires Docker, helm, jq and kubectl)
+	./hack/migration-test/run.sh
 
 .PHONY: run-helm-unit-tests
 run-helm-unit-tests:
