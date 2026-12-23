@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 
 	"embed"
 )
@@ -80,6 +81,26 @@ func (pc *Cache) CRDNames() []string {
 	}
 
 	return names
+}
+
+// CRDs returns all cached provider CRDs.
+func (pc *Cache) CRDs() ([]apiextensionsv1.CustomResourceDefinition, error) {
+	crds := make([]apiextensionsv1.CustomResourceDefinition, 0)
+
+	for _, objs := range pc.providerCRDs {
+		for _, obj := range objs {
+			var crd apiextensionsv1.CustomResourceDefinition
+
+			err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &crd)
+			if err != nil {
+				return nil, fmt.Errorf("failed to convert CRD %s: %w", obj.GetName(), err)
+			}
+
+			crds = append(crds, crd)
+		}
+	}
+
+	return crds, nil
 }
 
 // LoadCache loads all provider CRDs into the cache.
@@ -504,8 +525,10 @@ func (pc *Cache) decodeCRD(crd []byte) (string, *unstructured.Unstructured, erro
 	return group, obj, nil
 }
 
+// load creates or replaces the object. A replace is retried on conflict: the
+// CRD migrator of another replica also writes to CRDs.
 func (pc *Cache) load(ctx context.Context,
-	client *dynamic.DynamicClient,
+	client dynamic.Interface,
 	gvr schema.GroupVersionResource,
 	obj *unstructured.Unstructured) error {
 	_, err := client.Resource(gvr).Create(ctx, obj, metav1.CreateOptions{})
@@ -513,11 +536,15 @@ func (pc *Cache) load(ctx context.Context,
 		return nil
 	}
 
-	if errors.IsAlreadyExists(err) {
+	if !errors.IsAlreadyExists(err) {
+		return fmt.Errorf("failed to create CRD: %w", err)
+	}
+
+	err = retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 		// Fetch the existing CRD to get its resourceVersion
-		existing, getErr := client.Resource(gvr).Get(ctx, obj.GetName(), metav1.GetOptions{})
-		if getErr != nil {
-			return fmt.Errorf("failed to get existing CRD: %w", getErr)
+		existing, err := client.Resource(gvr).Get(ctx, obj.GetName(), metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("failed to get existing CRD: %w", err)
 		}
 
 		// Set the resourceVersion to ensure we update the correct version
@@ -529,7 +556,10 @@ func (pc *Cache) load(ctx context.Context,
 		}
 
 		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to replace CRD: %w", err)
 	}
 
-	return fmt.Errorf("failed to create CRD: %w", err)
+	return nil
 }

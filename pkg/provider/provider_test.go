@@ -219,3 +219,25 @@ func toUnstructured(t *testing.T, crd *apiextensionsv1.CustomResourceDefinition)
 
 	return &unstructured.Unstructured{Object: object}
 }
+
+func TestLoadRetriesOnConflict(t *testing.T) {
+	t.Parallel()
+
+	const conflicts = 2
+
+	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), toUnstructured(t, testCRD(true)))
+	updates := 0
+
+	client.PrependReactor("update", "customresourcedefinitions",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			updates++
+			if updates <= conflicts {
+				return true, nil, apierrors.NewConflict(crdGVR().GroupResource(), testCRDName, nil)
+			}
+
+			return false, nil, nil
+		})
+
+	require.NoError(t, (&Cache{}).load(context.Background(), client, crdGVR(), toUnstructured(t, testCRD(true))))
+	assert.Equal(t, conflicts+1, updates)
+}
