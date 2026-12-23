@@ -16,11 +16,26 @@ const (
 // factory or a mirror. Examples are installer/<schematic> and hcloud-installer/<schematic>.
 var factoryRepository = regexp.MustCompile(`(?:^|/)(?:[a-z0-9-]+-)?installer(?:-secureboot)?/([0-9a-f]{64})$`)
 
-// InstallerReference is an installer image reference whose tag is exactly the target Talos version.
+// talosTag matches a Talos version, optionally followed by a suffix that names a build of it. The suffixes -alpha.N,
+// -beta.N and -rc.N belong to the version. The CABPT fork reads installer tags by the same rule.
+var talosTag = regexp.MustCompile(`^(v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?:-[0-9A-Za-z_.-]+)?$`)
+
+// talosVersionOf returns the Talos version a tag or a version string names, without the suffix of a custom build:
+// v1.13.14 for v1.13.14-custom2. The boolean is false when it names none.
+func talosVersionOf(tag string) (string, bool) {
+	match := talosTag.FindStringSubmatch(tag)
+	if match == nil {
+		return "", false
+	}
+
+	return match[1], true
+}
+
+// InstallerReference is an installer image reference whose tag names the target Talos version.
 type InstallerReference struct {
 	// Repository is the fully qualified repository, such as factory.talos.dev/hcloud-installer/<schematic>.
 	Repository string
-	// Tag is the Talos version, such as v1.14.9.
+	// Tag is the Talos version with an optional suffix, such as v1.14.9 or v1.14.9-custom2.
 	Tag string
 	// Digest is set when the reference pins one, such as sha256:<hex>.
 	Digest string
@@ -28,8 +43,11 @@ type InstallerReference struct {
 	Schematic string
 }
 
-// ParseInstallerReference parses an installer reference and checks that its tag is exactly the target Talos version.
-// Accepted forms are repo:tag and repo:tag@sha256:<hex>. Every refusal is a *RefusedError.
+// ParseInstallerReference parses an installer reference and checks that its tag names the target Talos version.
+// The tag is that version, optionally followed by a suffix such as -custom2. Accepted forms are repo:tag and
+// repo:tag@sha256:<hex>. A digest alone is refused, because the in-place update handler decides by the tag whether a
+// node needs an upgrade. The tag proves nothing about the content, which Preflight checks.
+// Every refusal is a *RefusedError.
 func ParseInstallerReference(image string, targetTalos string) (InstallerReference, error) {
 	version, err := parseVersion(targetTalos)
 	if err != nil {
@@ -51,9 +69,11 @@ func ParseInstallerReference(image string, targetTalos string) (InstallerReferen
 			"installer image %q has no tag: use <repository>:%s, optionally followed by @sha256:<digest>", image, wantTag)
 	}
 
-	if tagged.Tag() != wantTag {
+	tagVersion, _ := talosVersionOf(tagged.Tag())
+	if tagVersion != wantTag {
 		return InstallerReference{}, refuse(ErrInstallerReference,
-			"installer image %q has tag %q but the target Talos version is %s: the tag must be exactly %s",
+			"installer image %q has tag %q but the target Talos version is %s: the tag must be %s, "+
+				"optionally followed by a suffix such as -custom2",
 			image, tagged.Tag(), wantTag, wantTag)
 	}
 
@@ -77,6 +97,13 @@ func ParseInstallerReference(image string, targetTalos string) (InstallerReferen
 	}
 
 	return parsed, nil
+}
+
+// TalosVersion returns the Talos version the tag names, without the suffix of a custom build.
+func (r InstallerReference) TalosVersion() string {
+	version, _ := talosVersionOf(r.Tag)
+
+	return version
 }
 
 // String returns the reference as repo:tag, followed by @digest when one is pinned.

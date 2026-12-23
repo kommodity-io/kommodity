@@ -54,46 +54,46 @@ func (r *stickyReader) Read(buffer []byte) (int, error) {
 	return count, err //nolint:wrapcheck // io.Reader implementations must return io.EOF unwrapped.
 }
 
-// scanLayer looks for the kernel image in one layer and returns its command line. The boolean is false when the layer
-// does not hold the file. The compressed layer is always read to the end, which verifies its digest, so a result is
-// only returned for content that belongs to the image. Nothing is written to disk.
-func scanLayer(layer v1.Layer, file string, maxUncompressed int64) ([]string, bool, error) {
+// scanLayer looks for the kernel image in one layer and returns what it says about itself. The boolean is false when
+// the layer does not hold the file. The compressed layer is always read to the end, which verifies its digest, so a
+// result is only returned for content that belongs to the image. Nothing is written to disk.
+func scanLayer(layer v1.Layer, file string, maxUncompressed int64) (kernelImage, bool, error) {
 	compressed, err := layer.Compressed()
 	if err != nil {
-		return nil, false, &downloadError{err: err}
+		return kernelImage{}, false, &downloadError{err: err}
 	}
 
 	defer func() { _ = compressed.Close() }()
 
 	download := &stickyReader{reader: compressed}
 
-	args, found, scanErr := scanArchive(download, file, maxUncompressed)
+	kernel, found, scanErr := scanArchive(download, file, maxUncompressed)
 
 	_, _ = io.Copy(io.Discard, download)
 
 	if !errors.Is(download.err, io.EOF) {
-		return nil, false, &downloadError{err: download.err}
+		return kernelImage{}, false, &downloadError{err: download.err}
 	}
 
-	return args, found, scanErr
+	return kernel, found, scanErr
 }
 
-func scanArchive(compressed io.Reader, file string, maxUncompressed int64) ([]string, bool, error) {
+func scanArchive(compressed io.Reader, file string, maxUncompressed int64) (kernelImage, bool, error) {
 	uncompressed, closeReader, err := decompress(compressed)
 	if err != nil {
-		return nil, false, err
+		return kernelImage{}, false, err
 	}
 
 	defer closeReader()
 
 	limited := &io.LimitedReader{R: uncompressed, N: maxUncompressed}
 
-	args, found, err := scanTar(tar.NewReader(limited), file)
+	kernel, found, err := scanTar(tar.NewReader(limited), file)
 	if err != nil && limited.N <= 0 {
-		return nil, false, fmt.Errorf("%w: more than %d bytes uncompressed", errLayerTooLarge, maxUncompressed)
+		return kernelImage{}, false, fmt.Errorf("%w: more than %d bytes uncompressed", errLayerTooLarge, maxUncompressed)
 	}
 
-	return args, found, err
+	return kernel, found, err
 }
 
 func decompress(compressed io.Reader) (io.Reader, func(), error) {
@@ -125,15 +125,15 @@ func decompress(compressed io.Reader) (io.Reader, func(), error) {
 	}
 }
 
-func scanTar(archive *tar.Reader, file string) ([]string, bool, error) {
+func scanTar(archive *tar.Reader, file string) (kernelImage, bool, error) {
 	for {
 		header, err := archive.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, false, nil
+			return kernelImage{}, false, nil
 		}
 
 		if err != nil {
-			return nil, false, fmt.Errorf("failed to read image layer: %w", err)
+			return kernelImage{}, false, fmt.Errorf("failed to read image layer: %w", err)
 		}
 
 		if path.Clean("/"+header.Name) != "/"+file {
@@ -141,11 +141,11 @@ func scanTar(archive *tar.Reader, file string) ([]string, bool, error) {
 		}
 
 		if header.Typeflag != tar.TypeReg {
-			return nil, false, errNotRegularFile
+			return kernelImage{}, false, errNotRegularFile
 		}
 
-		args, err := readKernelArgs(archive)
+		kernel, err := readKernelImage(archive)
 
-		return args, true, err
+		return kernel, true, err
 	}
 }

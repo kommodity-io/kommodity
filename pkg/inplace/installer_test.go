@@ -46,6 +46,7 @@ func TestInstallerPlatform(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, platform, result.Platform)
 		assert.Equal(t, strings.Fields(cmdline), result.KernelArgs)
+		assert.Equal(t, testTalos, result.TalosVersion)
 		assert.Equal(t, digest, result.Digest)
 	}
 }
@@ -101,14 +102,28 @@ func TestInstallerRefusesContent(t *testing.T) {
 		uki     []byte
 		message string
 	}{
-		"no cmdline":           {amd64Kernel, ukiFile(t, peSection{name: ".linux", content: "kernel"}), "no .cmdline"},
-		"truncated content":    {amd64Kernel, uki[:len(uki)/2], "truncated"},
-		"truncated header":     {amd64Kernel, uki[:peSignatureOffset+10], malformed},
-		"not a PE file":        {amd64Kernel, []byte(strings.Repeat("text", 100)), malformed},
-		"empty file":           {amd64Kernel, nil, malformed},
-		"oversized cmdline":    {amd64Kernel, installerUKI(t, strings.Repeat("a", 65<<10)), "too large"},
-		"no platform":          {amd64Kernel, installerUKI(t, "console=tty0"), "exactly one talos.platform"},
-		"two platforms":        {amd64Kernel, installerUKI(t, hcloudCmdline+" "+metalCmdline), "exactly one talos.platform"},
+		"no cmdline": {
+			amd64Kernel, ukiFile(t, peSection{name: osReleaseSection, content: osRelease(testTalos)}),
+			"lacks a section: .cmdline",
+		},
+		"no os-release": {
+			amd64Kernel, ukiFile(t, peSection{name: cmdlineSection, content: hcloudCmdline}), "lacks a section: .osrel",
+		},
+		"os-release without version": {
+			amd64Kernel, ukiFile(t,
+				peSection{name: cmdlineSection, content: hcloudCmdline},
+				peSection{name: osReleaseSection, content: "ID=talos\n"}), "names no Talos version",
+		},
+		"os-release of something else": {amd64Kernel, versionedUKI(t, hcloudCmdline, "12"), "names no Talos version"},
+		"truncated content":            {amd64Kernel, uki[:len(uki)/2], "truncated"},
+		"truncated header":             {amd64Kernel, uki[:peSignatureOffset+10], malformed},
+		"not a PE file":                {amd64Kernel, []byte(strings.Repeat("text", 100)), malformed},
+		"empty file":                   {amd64Kernel, nil, malformed},
+		"oversized cmdline":            {amd64Kernel, installerUKI(t, strings.Repeat("a", 65<<10)), "too large"},
+		"no platform":                  {amd64Kernel, installerUKI(t, "console=tty0"), "exactly one talos.platform"},
+		"two platforms": {
+			amd64Kernel, installerUKI(t, hcloudCmdline+" "+metalCmdline), "exactly one talos.platform",
+		},
 		"another architecture": {arm64Kernel, uki, "no vmlinuz.efi for this architecture"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -332,6 +347,7 @@ func TestInstallerPublicImages(t *testing.T) {
 			}, 5*time.Minute, time.Second)
 			require.NoError(t, err)
 			assert.Equal(t, testCase.platform, result.Platform)
+			assert.Equal(t, testCase.talos, result.TalosVersion)
 			t.Logf("%s %s: %s %v", testCase.image, architecture, result.Digest, result.KernelArgs)
 		}
 	}

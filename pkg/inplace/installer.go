@@ -37,6 +37,9 @@ type InstallerImage struct {
 	Digest string
 	// Platform is the value of talos.platform on the kernel command line, such as hcloud or metal.
 	Platform string
+	// TalosVersion is the Talos version the image contains, such as v1.14.9. It is read from the kernel image and
+	// does not depend on the tag.
+	TalosVersion string
 	// KernelArgs is the kernel command line the installer writes.
 	KernelArgs []string
 }
@@ -55,9 +58,9 @@ type InspectorOptions struct {
 	Timeout time.Duration
 }
 
-// InstallerInspector reads the platform and kernel arguments out of installer images. Downloads run in the background
-// one at a time, are streamed instead of stored, and their results are cached by digest. It is safe for concurrent use,
-// and one instance should be shared by all callers.
+// InstallerInspector reads the Talos version, platform and kernel arguments out of installer images. Downloads run in
+// the background one at a time, are streamed instead of stored, and their results are cached by digest. It is safe for
+// concurrent use, and one instance should be shared by all callers.
 type InstallerInspector struct {
 	keychain fileKeychain
 	options  InspectorOptions
@@ -200,7 +203,8 @@ func (i *InstallerInspector) run(
 	} else {
 		logger.Info("Inspected installer image",
 			zap.String("digest", image.Digest),
-			zap.String("platform", image.Platform))
+			zap.String("platform", image.Platform),
+			zap.String("talosVersion", image.TalosVersion))
 	}
 
 	i.mutex.Lock()
@@ -242,14 +246,19 @@ func (i *InstallerInspector) inspect(
 		}
 	}
 
-	args, platform, err := i.readImage(image, architecture)
+	kernel, platform, err := i.readImage(image, architecture)
 
 	_, transferFailed := errors.AsType[*downloadError](err)
 	if transferFailed {
 		return nil, unavailable(installer, err)
 	}
 
-	result := inspectionResult{image: &InstallerImage{Digest: digest, Platform: platform, KernelArgs: args}}
+	result := inspectionResult{image: &InstallerImage{
+		Digest:       digest,
+		Platform:     platform,
+		TalosVersion: kernel.talosVersion,
+		KernelArgs:   kernel.args,
+	}}
 	if err != nil {
 		result = inspectionResult{err: refuse(ErrInstallerInvalid,
 			"installer %s (%s, %s) cannot be used: %v. Use an installer built by the Talos imager or image factory",
@@ -299,35 +308,35 @@ func (i *InstallerInspector) fetch(
 }
 
 // readImage finds the kernel image in the topmost layer that has it.
-func (i *InstallerInspector) readImage(image v1.Image, architecture string) ([]string, string, error) {
+func (i *InstallerInspector) readImage(image v1.Image, architecture string) (kernelImage, string, error) {
 	layers, err := image.Layers()
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to list image layers: %w", err)
+		return kernelImage{}, "", fmt.Errorf("failed to list image layers: %w", err)
 	}
 
 	err = i.checkSize(layers)
 	if err != nil {
-		return nil, "", err
+		return kernelImage{}, "", err
 	}
 
 	file := fmt.Sprintf(installerKernelPath, architecture)
 
 	for _, layer := range slices.Backward(layers) {
-		args, found, err := scanLayer(layer, file, i.options.MaxUncompressedSize)
+		kernel, found, err := scanLayer(layer, file, i.options.MaxUncompressedSize)
 		if err != nil {
-			return nil, "", err
+			return kernelImage{}, "", err
 		}
 
 		if !found {
 			continue
 		}
 
-		platform, err := platformFromArgs(args)
+		platform, err := platformFromArgs(kernel.args)
 
-		return args, platform, err
+		return kernel, platform, err
 	}
 
-	return nil, "", errNoKernel
+	return kernelImage{}, "", errNoKernel
 }
 
 // checkSize compares the sizes in the manifest with the limit. The download cannot exceed them, because the registry

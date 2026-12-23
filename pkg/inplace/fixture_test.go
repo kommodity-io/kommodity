@@ -39,6 +39,9 @@ const (
 	hcloudCmdline = "talos.platform=hcloud console=tty0 pti=on"
 	metalCmdline  = "talos.platform=metal console=tty0 pti=on"
 
+	cmdlineSection   = ".cmdline"
+	osReleaseSection = ".osrel"
+
 	peSectionAlignment = 512
 	peSignatureOffset  = 0x80
 
@@ -91,12 +94,25 @@ func ukiFile(t *testing.T, sections ...peSection) []byte {
 func installerUKI(t *testing.T, cmdline string) []byte {
 	t.Helper()
 
+	return versionedUKI(t, cmdline, testTalos)
+}
+
+// versionedUKI is installerUKI for another Talos version.
+func versionedUKI(t *testing.T, cmdline string, version string) []byte {
+	t.Helper()
+
 	return ukiFile(t,
+		peSection{name: osReleaseSection, content: osRelease(version)},
 		peSection{name: ".linux", content: strings.Repeat("kernel", 40_000)},
-		peSection{name: ".cmdline", content: cmdline},
+		peSection{name: cmdlineSection, content: cmdline},
 		peSection{name: ".profile", content: "ID=reset"},
-		peSection{name: ".cmdline", content: "talos.platform=metal talos.experimental.wipe=system"},
+		peSection{name: cmdlineSection, content: "talos.platform=metal talos.experimental.wipe=system"},
 	)
+}
+
+// osRelease has the form Talos 1.12 to 1.15 write.
+func osRelease(version string) string {
+	return "NAME=\"Talos\"\nID=talos\nVERSION_ID=" + version + "\nPRETTY_NAME=\"Talos (" + version + ")\"\n"
 }
 
 func layerOf(t *testing.T, files map[string][]byte, options ...tarball.LayerOption) v1.Layer {
@@ -190,7 +206,18 @@ func (r *testRegistry) setIntercept(handler http.HandlerFunc) {
 func (r *testRegistry) push(t *testing.T, repository string, content remote.Taggable) (string, string) {
 	t.Helper()
 
-	image := r.host + "/" + repository + ":" + testTalos
+	return r.pushTag(t, repository, testTalos, content)
+}
+
+func (r *testRegistry) pushTag(
+	t *testing.T,
+	repository string,
+	imageTag string,
+	content remote.Taggable,
+) (string, string) {
+	t.Helper()
+
+	image := r.host + "/" + repository + ":" + imageTag
 
 	tag, err := name.NewTag(image)
 	require.NoError(t, err)

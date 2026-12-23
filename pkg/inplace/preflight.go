@@ -67,6 +67,15 @@ func (i *InstallerInspector) Preflight(ctx context.Context, request PreflightReq
 		return PreflightResult{}, err
 	}
 
+	// The tag is only a name. What the image contains decides which version the node boots.
+	if image.TalosVersion != installer.TalosVersion() {
+		return PreflightResult{}, refuse(ErrInstallerVersion,
+			"installer %s contains Talos %s but the target Talos version is %s: use an installer built for %s",
+			installer, image.TalosVersion, installer.TalosVersion(), installer.TalosVersion())
+	}
+
+	// The installer replaces the kernel command line with its own, whether the server boots with GRUB or systemd-boot. A
+	// node with another platform comes back without its hostname and provider ID.
 	if image.Platform != platform {
 		return PreflightResult{}, refuse(ErrPlatformMismatch,
 			"installer %s is built for platform %q but %s nodes need %q: use an installer built for %s",
@@ -117,4 +126,42 @@ func CheckSchematic(installer InstallerReference, running RunningSchematic, allo
 	return refuse(ErrSchematicChange,
 		"installer %s has schematic %s but the node runs schematic %s: use the same schematic, or %s",
 		installer, installer.Schematic, running.ID, remedy)
+}
+
+// CheckInstallerChange refuses an installer that differs from the one in the current configuration of a node while the
+// node already runs its Talos version. An installer only runs when the Talos version changes, so the update would be
+// reported as done with nothing installed.
+//
+// It allows what cannot be told apart from adopting a node: a current configuration that names no installer, or one of
+// another Talos version than the node runs. It also allows an installer whose schematic the node reports.
+func CheckInstallerChange(
+	currentImage string,
+	wanted InstallerReference,
+	runningTalos string,
+	running RunningSchematic,
+) error {
+	if runningTalos != wanted.TalosVersion() {
+		return nil
+	}
+
+	current, err := ParseInstallerReference(currentImage, runningTalos)
+	if err != nil || sameInstaller(current, wanted) || wanted.Schematic != "" && wanted.Schematic == running.ID {
+		return nil //nolint:nilerr // A current image that names no version says nothing about what the node runs.
+	}
+
+	return refuse(ErrInstallerNotRun,
+		"installer %s differs from %s, but the node already runs Talos %s and an installer only runs when the Talos "+
+			"version changes: go back to %s until the next Talos version, or replace the machine",
+		wanted, current, runningTalos, current)
+}
+
+// sameInstaller reports whether two references to the same Talos version name the same installer, as far as the
+// references tell. A schematic identifies the content on every host.
+func sameInstaller(current InstallerReference, wanted InstallerReference) bool {
+	if current.Schematic != "" || wanted.Schematic != "" {
+		return current.Schematic == wanted.Schematic
+	}
+
+	return current.Repository == wanted.Repository && current.Tag == wanted.Tag &&
+		(current.Digest == "" || wanted.Digest == "" || current.Digest == wanted.Digest)
 }

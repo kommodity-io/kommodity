@@ -61,6 +61,43 @@ func TestInstallerPreflight(t *testing.T) {
 	requireRefused(t, err, inplace.ErrUnsupportedInfrastructure, "ByotMachine", "HCloudMachine")
 }
 
+// The tag does not decide which version a node boots, so the content must match with every form of reference.
+func TestInstallerPreflightReadsVersionFromImage(t *testing.T) {
+	t.Parallel()
+
+	const customTag = testTalos + "-custom2"
+
+	registry := newTestRegistry(t)
+	inspector := newInspector(inplace.InspectorOptions{})
+	right, digest := registry.pushTag(t, "right", customTag,
+		installerImage(t, amd64Kernel, installerUKI(t, hcloudCmdline)))
+	compiled, _ := registry.pushTag(t, "compiled", customTag,
+		installerImage(t, amd64Kernel, versionedUKI(t, hcloudCmdline, customTag)))
+	wrong, wrongDigest := registry.push(t, "wrong",
+		installerImage(t, amd64Kernel, versionedUKI(t, hcloudCmdline, "v1.13.14")))
+
+	preflight := func(image string) (inplace.PreflightResult, error) {
+		_, err := inspect(t, inspector, image, amd64)
+		require.NoError(t, err)
+
+		return inspector.Preflight(t.Context(), inplace.PreflightRequest{
+			InfrastructureKind: "HCloudMachine", Architecture: amd64, InstallerImage: image, TargetTalos: testTalos,
+		})
+	}
+
+	result, err := preflight(right)
+	require.NoError(t, err)
+	assert.Equal(t, right+"@"+digest, result.PinnedReference)
+
+	_, err = preflight(compiled)
+	require.NoError(t, err)
+
+	for _, image := range []string{wrong, wrong + "@" + wrongDigest} {
+		_, err = preflight(image)
+		requireRefused(t, err, inplace.ErrInstallerVersion, image, "v1.13.14", testTalos)
+	}
+}
+
 func TestCheckSchematic(t *testing.T) {
 	t.Parallel()
 
@@ -99,6 +136,52 @@ func TestCheckSchematic(t *testing.T) {
 			}
 
 			requireRefused(t, err, inplace.ErrSchematicChange, installer.String(), "talos.allowSchematicChange")
+		})
+	}
+}
+
+func TestCheckInstallerChange(t *testing.T) {
+	t.Parallel()
+
+	const (
+		selfBuilt = "registry.example.com/talos/installer:" + testTalos
+		mirror    = "mirror.example.com/hcloud-installer/"
+	)
+
+	//nolint:lll // One case per line reads better.
+	for name, testCase := range map[string]struct {
+		current, wanted, running, schematic string
+		refused                             bool
+	}{
+		"same image":                      {current: selfBuilt, wanted: selfBuilt},
+		"rebuilt with another suffix":     {current: selfBuilt + "-custom1", wanted: selfBuilt + "-custom2", refused: true},
+		"suffix added":                    {current: selfBuilt, wanted: selfBuilt + "-custom2", refused: true},
+		"another repository":              {current: selfBuilt, wanted: "example.com/installer:" + testTalos, refused: true},
+		"same tag, digest added":          {current: selfBuilt, wanted: selfBuilt + "@" + testDigest},
+		"same tag, digest changed":        {current: selfBuilt + "@sha256:" + testSchematic, wanted: selfBuilt + "@" + testDigest, refused: true},
+		"another schematic":               {current: factoryImage + ":" + testTalos, wanted: mirror + otherSchematic + ":" + testTalos, refused: true},
+		"another schematic the node runs": {current: factoryImage + ":" + testTalos, wanted: mirror + otherSchematic + ":" + testTalos, schematic: otherSchematic},
+		"same schematic from a mirror":    {current: factoryImage + ":" + testTalos, wanted: mirror + testSchematic + ":" + testTalos},
+		"factory to self-built":           {current: factoryImage + ":" + testTalos, wanted: selfBuilt, refused: true},
+		"will be installed":               {current: selfBuilt + "-custom1", wanted: selfBuilt + "-custom2", running: "v1.14.8"},
+		"adopted, no installer before":    {wanted: selfBuilt + "-custom2"},
+		"adopted, upgraded by hand":       {current: "registry.example.com/talos/installer:v1.14.8", wanted: selfBuilt + "-custom2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			running := testCase.running
+			if running == "" {
+				running = testTalos
+			}
+
+			err := inplace.CheckInstallerChange(testCase.current, parse(t, testCase.wanted), running,
+				inplace.RunningSchematic{ID: testCase.schematic})
+			if testCase.refused {
+				requireRefused(t, err, inplace.ErrInstallerNotRun, testCase.current, testCase.wanted, testTalos)
+			} else {
+				require.NoError(t, err)
+			}
 		})
 	}
 }

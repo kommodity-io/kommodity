@@ -36,12 +36,39 @@ func TestParseInstallerReference(t *testing.T) {
 		"registry.example.com/talos/installer-hcloud:v1.14.9": {
 			Repository: "registry.example.com/talos/installer-hcloud", Tag: testTalos,
 		},
+		"registry.example.com/installer:v1.14.9-custom2": {
+			Repository: "registry.example.com/installer", Tag: "v1.14.9-custom2",
+		},
+		"registry.example.com/installer:v1.14.9-custom2@" + testDigest: {
+			Repository: "registry.example.com/installer", Tag: "v1.14.9-custom2", Digest: testDigest,
+		},
 	} {
 		parsed, err := inplace.ParseInstallerReference(image, testTalos)
 		require.NoError(t, err, image)
 		assert.Equal(t, want, parsed, image)
 		assert.Equal(t, image, parsed.String())
+		assert.Equal(t, testTalos, parsed.TalosVersion())
 	}
+}
+
+func TestParseInstallerReferencePrerelease(t *testing.T) {
+	t.Parallel()
+
+	const repository = "registry.example.com/installer"
+
+	for tag, version := range map[string]string{
+		"v1.15.0-alpha.1":        "v1.15.0-alpha.1",
+		"v1.15.0-rc.0-custom2":   "v1.15.0-rc.0",
+		"v1.15.0-custom2-rc.0":   "v1.15.0",
+		"v1.15.0-20261201_a.b-c": "v1.15.0",
+	} {
+		parsed, err := inplace.ParseInstallerReference(repository+":"+tag, version)
+		require.NoError(t, err, tag)
+		assert.Equal(t, version, parsed.TalosVersion(), tag)
+	}
+
+	_, err := inplace.ParseInstallerReference(repository+":v1.15.0-rc.0", "v1.15.0")
+	requireRefused(t, err, inplace.ErrInstallerReference, "v1.15.0-rc.0")
 }
 
 func TestParseInstallerReferenceRefuses(t *testing.T) {
@@ -58,7 +85,11 @@ func TestParseInstallerReferenceRefuses(t *testing.T) {
 		"floating":                  repository + ":latest",
 		"minor only":                repository + ":v1.14",
 		"other patch":               repository + ":v1.14.8",
-		"suffixed":                  repository + ":v1.14.9-custom1",
+		"empty suffix":              repository + ":v1.14.9-",
+		"suffix without separator":  repository + ":v1.14.9custom2",
+		"suffix on other patch":     repository + ":v1.14.8-custom2",
+		"prerelease":                repository + ":v1.14.9-rc.1",
+		"suffixed prerelease":       repository + ":v1.14.9-beta.0-custom2",
 		"no v prefix":               repository + ":1.14.9",
 		"short digest":              repository + ":v1.14.9@sha256:abcd",
 		"sha512":                    repository + ":v1.14.9@sha512:" + strings.Repeat("ab", 64),

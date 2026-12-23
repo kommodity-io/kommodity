@@ -22,10 +22,14 @@ var (
 	ErrKubernetesMinorSkip = errors.New("kubernetes upgrade skips a minor version")
 	// ErrKubernetesUnsupported indicates a Kubernetes version the target Talos release does not support.
 	ErrKubernetesUnsupported = errors.New("kubernetes version not supported by talos")
-	// ErrInstallerReference indicates an installer reference that does not name exactly the target Talos version.
+	// ErrInstallerReference indicates an installer reference whose tag does not name the target Talos version.
 	ErrInstallerReference = errors.New("invalid installer reference")
 	// ErrInstallerInvalid indicates an installer image whose content cannot be used.
 	ErrInstallerInvalid = errors.New("invalid installer image")
+	// ErrInstallerVersion indicates an installer that contains another Talos version than the target.
+	ErrInstallerVersion = errors.New("installer contains another talos version")
+	// ErrInstallerNotRun indicates another installer for the Talos version the node already runs. It would not be run.
+	ErrInstallerNotRun = errors.New("installer changes without a talos version change")
 	// ErrPlatformMismatch indicates an installer built for another platform than the infrastructure.
 	ErrPlatformMismatch = errors.New("installer platform mismatch")
 	// ErrUnsupportedInfrastructure indicates an infrastructure kind without in-place upgrade support.
@@ -45,8 +49,9 @@ var (
 )
 
 var (
-	errNoCmdline          = errors.New("vmlinuz.efi has no .cmdline section")
-	errCmdlineTooLarge    = errors.New("the .cmdline section is too large")
+	errNoSection          = errors.New("vmlinuz.efi lacks a section")
+	errSectionTooLarge    = errors.New("a section of vmlinuz.efi is too large")
+	errNoTalosVersion     = errors.New("the os-release file in vmlinuz.efi names no Talos version")
 	errTruncated          = errors.New("vmlinuz.efi is truncated")
 	errMalformedPE        = errors.New("vmlinuz.efi is not a valid PE file")
 	errNotRegularFile     = errors.New("vmlinuz.efi is not a regular file")
