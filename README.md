@@ -454,7 +454,7 @@ The default audit policy is [`pkg/server/audit-policy.yaml`](pkg/server/audit-po
 Provider settings are managed in
 [`pkg/provider/providers.yaml`](pkg/provider/providers.yaml): name, repository,
 Go module, CRD filter/deny lists, and API scheme locations. Providers must be
-compatible with Cluster API `v1.10.x`.
+compatible with Cluster API `v1.15.x`.
 
 ---
 
@@ -462,17 +462,24 @@ compatible with Cluster API `v1.10.x`.
 
 | Provider                                 | Version        | Type           |
 | ---------------------------------------- | -------------- | -------------- |
-| cluster-api                              | v1.10.10       | Core           |
-| cluster-api-control-plane-provider-talos | v0.5.13        | Control Plane  |
-| cluster-api-bootstrap-provider-talos     | v0.6.12        | Bootstrap      |
-| cluster-api-provider-azure               | v1.21.0        | Infrastructure |
-| cluster-api-provider-bringyourowntalos   | v0.11.0        | Infrastructure |
-| cluster-api-provider-hetzner             | v1.1.0-alpha.4 | Infrastructure |
-| cluster-api-provider-kubevirt            | v0.1.10        | Infrastructure |
-| cluster-api-provider-scaleway            | v0.1.7         | Infrastructure |
+| cluster-api                              | v1.15.1        | Core           |
+| cluster-api-control-plane-provider-talos | v0.13.0        | Control Plane  |
+| cluster-api-bootstrap-provider-talos     | v0.13.0        | Bootstrap      |
+| cluster-api-provider-azure               | v1.29.0        | Infrastructure |
+| cluster-api-provider-bringyourowntalos   | v0.13.0        | Infrastructure |
+| cluster-api-provider-hetzner             | v1.1.15        | Infrastructure |
+| cluster-api-provider-kubevirt            | v0.11.2        | Infrastructure |
+| cluster-api-provider-scaleway            | v0.2.3         | Infrastructure |
+
+The Talos, Hetzner, KubeVirt and BYOT providers carry patches on top of these
+releases. See the `replace` block in [`go.mod`](go.mod).
 
 ### Limitations
 
+- Cluster API 1.15 has no `DockerCluster` or `DockerMachine`. The chart renders
+  `DevCluster` and `DevMachineTemplate` with the `docker` backend instead.
+  Delete Docker clusters made by an older release before you upgrade: their
+  objects stay readable but nothing reconciles them.
 - Helm [`hooks`](https://helm.sh/docs/topics/charts_hooks/) are not supported.
 
 ---
