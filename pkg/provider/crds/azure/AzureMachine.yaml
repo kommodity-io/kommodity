@@ -4,7 +4,7 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     cert-manager.io/inject-ca-from: capz-system/capz-serving-cert
-    controller-gen.kubebuilder.io/version: v0.16.1
+    controller-gen.kubebuilder.io/version: v0.23.0
   labels:
     cluster.x-k8s.io/provider: infrastructure-azure
     cluster.x-k8s.io/v1beta1: v1beta1
@@ -255,6 +255,8 @@ spec:
                   description: |-
                     DisableVMBootstrapExtension specifies whether the VM bootstrap extension should be disabled on the virtual machine.
                     Use this setting if you want to disable only the bootstrapping extension and not all extensions.
+                    If unset, CAPZ treats this as true during reconciliation, meaning the bootstrap extension is not installed on new VMs.
+                    Set to false to opt back in to the bootstrap extension.
                   type: boolean
                 dnsServers:
                   description: DNSServers adds a list of DNS Server IP addresses to the VM NICs.
@@ -392,6 +394,7 @@ spec:
                     sharedGallery:
                       description: |-
                         SharedGallery specifies an image to use from an Azure Shared Image Gallery
+
                         Deprecated: use ComputeGallery instead.
                       properties:
                         gallery:
@@ -662,6 +665,15 @@ spec:
                       - providerID
                     type: object
                   type: array
+                virtualMachineScaleSetID:
+                  description: |-
+                    VirtualMachineScaleSetID specifies the VMSS Flex resource id that the virtual machine should be
+                    created in.
+                    The field input must be a valid Azure resource ID for a Virtual Machine Scale Set resource, for example
+                    '/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Compute/virtualMachineScaleSets/{vmssName}'.
+                    The referenced Virtual Machine Scale Set must already exist and use Flexible orchestration mode.
+                    It is optional but may not be changed once set.
+                  type: string
                 vmExtensions:
                   description: VMExtensions specifies a list of extensions to be added to the virtual machine.
                   items:

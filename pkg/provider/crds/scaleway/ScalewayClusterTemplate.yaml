@@ -3,11 +3,24 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.18.0
+    cert-manager.io/inject-ca-from: caps-system/caps-serving-cert
+    controller-gen.kubebuilder.io/version: v0.22.0
   labels:
+    cluster.x-k8s.io/provider: infrastructure-scaleway
     cluster.x-k8s.io/v1beta1: v1alpha1
+    cluster.x-k8s.io/v1beta2: v1alpha2
   name: scalewayclustertemplates.infrastructure.cluster.x-k8s.io
 spec:
+  conversion:
+    strategy: Webhook
+    webhook:
+      clientConfig:
+        service:
+          name: caps-webhook-service
+          namespace: caps-system
+          path: /convert
+      conversionReviewVersions:
+        - v1
   group: infrastructure.cluster.x-k8s.io
   names:
     categories:
@@ -20,7 +33,8 @@ spec:
     singular: scalewayclustertemplate
   scope: Namespaced
   versions:
-    - name: v1alpha1
+    - deprecated: true
+      name: v1alpha1
       schema:
         openAPIV3Schema:
           description: ScalewayClusterTemplate is the Schema for the scalewayclustertemplates API.
@@ -66,9 +80,6 @@ spec:
                               description: port is the port on which the API server is serving.
                               format: int32
                               type: integer
-                          required:
-                            - host
-                            - port
                           type: object
                           x-kubernetes-validations:
                             - message: Value is immutable
@@ -147,13 +158,15 @@ spec:
                                     Gateways will automatically be allowed. However, if this field is set,
                                     you MUST manually allow IPs of the nodes of your management cluster.
                                   items:
-                                    description: CIDR is an IP address range in CIDR notation (for example, "10.0.0.0/8" or "fd00::/8").
+                                    description: |-
+                                      CIDR is an IP address range in CIDR notation (for example, "10.0.0.0/8" or "fd00::/8").
+                                      Host bits must not be set (for example, "10.0.0.1/8" is rejected).
                                     maxLength: 43
                                     minLength: 1
                                     type: string
                                     x-kubernetes-validations:
-                                      - message: value must be a valid CIDR network address
-                                        rule: isCIDR(self)
+                                      - message: value must be a valid CIDR network address without host bits set
+                                        rule: isCIDR(self) && cidr(self) == cidr(self).masked()
                                   maxItems: 30
                                   type: array
                                   x-kubernetes-list-type: set
@@ -258,13 +271,6 @@ spec:
                               items:
                                 description: PublicGatewaySpec defines Public Gateway settings for the cluster.
                                 properties:
-                                  enableSMTP:
-                                    description: |-
-                                      EnableSMTP defines whether SMTP traffic is allowed to pass through the
-                                      Public Gateway. Required to send email via the gateway (ports 25/465/587).
-                                      On create, defaults to false when unset. On update, unset leaves the
-                                      gateway's existing SMTP setting unchanged.
-                                    type: boolean
                                   ip:
                                     description: IP to use when creating a Public Gateway.
                                     format: ipv4
@@ -341,6 +347,420 @@ spec:
               required:
                 - template
               type: object
+          type: object
+      served: true
+      storage: false
+    - name: v1alpha2
+      schema:
+        openAPIV3Schema:
+          description: ScalewayClusterTemplate is the Schema for the scalewayclustertemplates API
+          properties:
+            apiVersion:
+              description: |-
+                APIVersion defines the versioned schema of this representation of an object.
+                Servers should convert recognized schemas to the latest internal value, and
+                may reject unrecognized values.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+            kind:
+              description: |-
+                Kind is a string value representing the REST resource this object represents.
+                Servers may infer this from the endpoint the client submits requests to.
+                Cannot be updated.
+                In CamelCase.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+            metadata:
+              type: object
+            spec:
+              description: spec defines the desired state of ScalewayClusterTemplate
+              properties:
+                template:
+                  description: template is a ScalewayCluster template resource.
+                  properties:
+                    metadata:
+                      description: |-
+                        metadata is a Standard object's metadata.
+                        More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata
+                      minProperties: 1
+                      properties:
+                        annotations:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            annotations is an unstructured key value map stored with a resource that may be
+                            set by external tools to store and retrieve arbitrary metadata. They are not
+                            queryable and should be preserved when modifying objects.
+                            More info: http://kubernetes.io/docs/user-guide/annotations
+                          type: object
+                        labels:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            labels is a map of string keys and values that can be used to organize and categorize
+                            (scope and select) objects. May match selectors of replication controllers
+                            and services.
+                            More info: http://kubernetes.io/docs/user-guide/labels
+                          type: object
+                      type: object
+                    spec:
+                      description: spec defines the desired state of ScalewayCluster
+                      properties:
+                        controlPlaneEndpoint:
+                          description: controlPlaneEndpoint represents the endpoint used to communicate with the control plane.
+                          minProperties: 1
+                          properties:
+                            host:
+                              description: host is the hostname on which the API server is serving.
+                              maxLength: 512
+                              minLength: 1
+                              type: string
+                            port:
+                              description: port is the port on which the API server is serving.
+                              format: int32
+                              maximum: 65535
+                              minimum: 1
+                              type: integer
+                          type: object
+                          x-kubernetes-validations:
+                            - message: Value is immutable
+                              rule: self == oldSelf
+                        failureDomains:
+                          description: |-
+                            failureDomains is a list of failure domains where the control-plane nodes will be created.
+                            Failure domains correspond to Scaleway zones inside the cluster region (e.g. fr-par-1).
+                          items:
+                            description: ScalewayZone is a Scaleway zone (e.g. fr-par-1).
+                            maxLength: 9
+                            minLength: 8
+                            pattern: ^[a-z]{2}-[a-z]{3}-[0-9]{0,2}$
+                            type: string
+                          maxItems: 3
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        network:
+                          description: network contains network related options for the cluster.
+                          minProperties: 1
+                          properties:
+                            controlPlaneDNS:
+                              description: controlPlaneDNS allows configuring a Scaleway Domain DNS Zone.
+                              properties:
+                                domain:
+                                  description: |-
+                                    domain is the DNS Zone that this record should live in. It must be pre-existing in your Scaleway account.
+                                    The format must be a string that conforms to the definition of a subdomain in DNS (RFC 1123).
+                                    This is optional if the control plane load balancer is private.
+                                  maxLength: 253
+                                  minLength: 1
+                                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                  type: string
+                                name:
+                                  description: |-
+                                    name is the DNS short name of the record (non-FQDN). The format must consist of
+                                    alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character.
+                                  maxLength: 63
+                                  minLength: 1
+                                  pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                                  type: string
+                              required:
+                                - name
+                              type: object
+                              x-kubernetes-validations:
+                                - message: Value is immutable
+                                  rule: self == oldSelf
+                            controlPlaneExtraLoadBalancers:
+                              description: |-
+                                controlPlaneExtraLoadBalancers allows configuring additional load balancers.
+                                Because Scaleway load balancers are currently zonal resources, you may set
+                                up to 3 additional load balancers for achieving regional redundancy. It is
+                                mandatory to set the controlPlaneDNS field when you do so.
+                                NOTE: This may be removed in the future, when Scaleway supports regional LoadBalancers.
+                              items:
+                                description: LoadBalancer defines load balancer parameters.
+                                minProperties: 1
+                                properties:
+                                  ip:
+                                    description: ip is an existing public IPv4 to use when creating a load balancer.
+                                    format: ipv4
+                                    maxLength: 15
+                                    minLength: 1
+                                    type: string
+                                  privateIP:
+                                    description: |-
+                                      privateIP is an existing private IPv4 inside the Private Network to use
+                                      when attaching a load balancer to a Private Network. It must be pre-booked
+                                      inside the Scaleway IPAM.
+                                    format: ipv4
+                                    maxLength: 15
+                                    minLength: 1
+                                    type: string
+                                  type:
+                                    default: LB-S
+                                    description: type is the load balancer commercial offer type.
+                                    maxLength: 10
+                                    minLength: 1
+                                    type: string
+                                  zone:
+                                    description: |-
+                                      zone where to create the load balancer. Must be in the same region as the
+                                      cluster. Defaults to the first zone of the region.
+                                    maxLength: 9
+                                    minLength: 8
+                                    pattern: ^[a-z]{2}-[a-z]{3}-[0-9]{0,2}$
+                                    type: string
+                                type: object
+                              maxItems: 3
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            controlPlaneLoadBalancer:
+                              description: controlPlaneLoadBalancer defines settings for the load balancer of the control plane.
+                              minProperties: 1
+                              properties:
+                                additionalPorts:
+                                  description: additionalPorts to expose on the control plane load balancer.
+                                  items:
+                                    description: LoadBalancerPort defines a port to expose on the control plane load balancer.
+                                    properties:
+                                      port:
+                                        description: port is the port number that will be exposed on the load balancer.
+                                        format: int32
+                                        maximum: 65535
+                                        minimum: 1
+                                        type: integer
+                                      targetPort:
+                                        description: targetPort is the port number on the control plane nodes to which the traffic will be forwarded.
+                                        format: int32
+                                        maximum: 65535
+                                        minimum: 1
+                                        type: integer
+                                    required:
+                                      - port
+                                      - targetPort
+                                    type: object
+                                  maxItems: 10
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                    - port
+                                  x-kubernetes-list-type: map
+                                allowedRanges:
+                                  description: |-
+                                    allowedRanges allows to set a list of allowed IP ranges that can access
+                                    the cluster through the load balancer. When unset, all IP ranges are allowed.
+                                    To allow the cluster to work properly, public IPs of nodes and Public
+                                    Gateways will automatically be allowed. However, if this field is set,
+                                    you MUST manually allow IPs of the nodes of your management cluster.
+                                  items:
+                                    description: |-
+                                      CIDR is an IP address range in CIDR notation (for example, "10.0.0.0/8" or "fd00::/8").
+                                      Host bits must not be set (for example, "10.0.0.1/8" is rejected).
+                                    maxLength: 43
+                                    minLength: 1
+                                    type: string
+                                    x-kubernetes-validations:
+                                      - message: value must be a valid CIDR network address without host bits set
+                                        rule: isCIDR(self) && cidr(self) == cidr(self).masked()
+                                  maxItems: 30
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                ip:
+                                  description: ip is an existing public IPv4 to use when creating a load balancer.
+                                  format: ipv4
+                                  maxLength: 15
+                                  minLength: 1
+                                  type: string
+                                private:
+                                  description: private disables the creation of a public IP on the load balancers when it's set to true.
+                                  type: boolean
+                                  x-kubernetes-validations:
+                                    - message: Value is immutable
+                                      rule: self == oldSelf
+                                privateIP:
+                                  description: |-
+                                    privateIP is an existing private IPv4 inside the Private Network to use
+                                    when attaching a load balancer to a Private Network. It must be pre-booked
+                                    inside the Scaleway IPAM.
+                                  format: ipv4
+                                  maxLength: 15
+                                  minLength: 1
+                                  type: string
+                                type:
+                                  default: LB-S
+                                  description: type is the load balancer commercial offer type.
+                                  maxLength: 10
+                                  minLength: 1
+                                  type: string
+                                zone:
+                                  description: |-
+                                    zone where to create the load balancer. Must be in the same region as the
+                                    cluster. Defaults to the first zone of the region.
+                                  maxLength: 9
+                                  minLength: 8
+                                  pattern: ^[a-z]{2}-[a-z]{3}-[0-9]{0,2}$
+                                  type: string
+                              type: object
+                              x-kubernetes-validations:
+                                - message: ip is immutable
+                                  rule: '!has(oldSelf.ip) || self.ip == oldSelf.ip'
+                                - message: zone is immutable
+                                  rule: '!has(oldSelf.zone) || self.zone == oldSelf.zone'
+                                - message: privateIP is immutable
+                                  rule: '!has(oldSelf.privateIP) || self.privateIP == oldSelf.privateIP'
+                            privateNetwork:
+                              description: privateNetwork allows attaching machines of the cluster to a Private Network.
+                              minProperties: 1
+                              properties:
+                                enabled:
+                                  description: |-
+                                    enabled allows to automatically attach machines to a Private Network when it's set to true.
+                                    The Private Network is automatically created if no existing Private
+                                    Network ID is provided.
+                                  type: boolean
+                                  x-kubernetes-validations:
+                                    - message: Value is immutable
+                                      rule: self == oldSelf
+                                id:
+                                  description: id allows to reuse an existing Private Network instead of creating a new one.
+                                  maxLength: 36
+                                  minLength: 36
+                                  pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                                  type: string
+                                  x-kubernetes-validations:
+                                    - message: Value is immutable
+                                      rule: self == oldSelf
+                                subnet:
+                                  description: subnet defines a subnet for the Private Network. Only used on newly created Private Networks.
+                                  maxLength: 43
+                                  minLength: 1
+                                  type: string
+                                  x-kubernetes-validations:
+                                    - message: Value is immutable
+                                      rule: self == oldSelf
+                                    - message: value must be a valid CIDR network address without host bits set
+                                      rule: isCIDR(self) && cidr(self) == cidr(self).masked()
+                                vpcID:
+                                  description: vpcID defines the ID of the VPC where the new Private Network will be created if none is provided.
+                                  maxLength: 36
+                                  minLength: 36
+                                  pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                                  type: string
+                                  x-kubernetes-validations:
+                                    - message: Value is immutable
+                                      rule: self == oldSelf
+                              required:
+                                - enabled
+                              type: object
+                              x-kubernetes-validations:
+                                - message: vpcID cannot be added or removed
+                                  rule: has(self.vpcID) == has(oldSelf.vpcID)
+                                - message: id cannot be added or removed
+                                  rule: has(self.id) == has(oldSelf.id)
+                                - message: subnet cannot be added or removed
+                                  rule: has(self.subnet) == has(oldSelf.subnet)
+                                - message: id and vpcID cannot be set at the same time
+                                  rule: '!has(self.id) || has(self.id) != has(self.vpcID)'
+                                - message: id and subnet cannot be set at the same time
+                                  rule: '!has(self.id) || has(self.id) != has(self.subnet)'
+                            publicGateways:
+                              description: |-
+                                publicGateways allows to manage Public Gateways that will be created and
+                                attached to the Private Network of the cluster.
+                              items:
+                                description: PublicGateway defines settings of the Public Gateway that will be created.
+                                minProperties: 1
+                                properties:
+                                  ip:
+                                    description: ip to use when creating a Public Gateway.
+                                    format: ipv4
+                                    maxLength: 15
+                                    minLength: 1
+                                    type: string
+                                  type:
+                                    default: VPC-GW-S
+                                    description: type is a Public Gateway commercial offer type.
+                                    maxLength: 20
+                                    minLength: 1
+                                    type: string
+                                  zone:
+                                    description: |-
+                                      zone where to create the Public Gateway. Must be in the same region as the
+                                      cluster. Defaults to the first zone of the region.
+                                    maxLength: 9
+                                    minLength: 8
+                                    pattern: ^[a-z]{2}-[a-z]{3}-[0-9]{0,2}$
+                                    type: string
+                                type: object
+                              maxItems: 6
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          type: object
+                          x-kubernetes-validations:
+                            - message: controlPlaneDNS is required when controlPlaneExtraLoadBalancers is set
+                              rule: '!has(self.controlPlaneExtraLoadBalancers) || has(self.controlPlaneDNS)'
+                            - message: privateNetwork is required when publicGateways is set
+                              rule: '!has(self.publicGateways) || has(self.privateNetwork) && self.privateNetwork.enabled'
+                            - message: privateNetwork is required when private LoadBalancer is enabled
+                              rule: '!has(self.controlPlaneLoadBalancer) || !has(self.controlPlaneLoadBalancer.private) || !self.controlPlaneLoadBalancer.private || has(self.privateNetwork) && self.privateNetwork.enabled'
+                            - message: .controlPlaneDNS.domain must be set unless control plane load balancer is private
+                              rule: '!has(self.controlPlaneDNS) || has(self.controlPlaneDNS) && has(self.controlPlaneDNS.domain) || has(self.controlPlaneDNS) && !has(self.controlPlaneDNS.domain) && has(self.controlPlaneLoadBalancer) && has(self.controlPlaneLoadBalancer.private) && self.controlPlaneLoadBalancer.private'
+                        projectID:
+                          description: projectID is the ID of a Scaleway project where the cluster will be created.
+                          maxLength: 36
+                          minLength: 36
+                          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                          type: string
+                          x-kubernetes-validations:
+                            - message: Value is immutable
+                              rule: self == oldSelf
+                        region:
+                          description: region represents the region where the cluster will be hosted.
+                          maxLength: 6
+                          minLength: 6
+                          pattern: ^[a-z]{2}-[a-z]{3}$
+                          type: string
+                          x-kubernetes-validations:
+                            - message: Value is immutable
+                              rule: self == oldSelf
+                        scalewaySecretName:
+                          description: |-
+                            scalewaySecretName is the name of the secret that contains the Scaleway client parameters.
+                            The following keys are required: SCW_ACCESS_KEY, SCW_SECRET_KEY.
+                            The following key is optional: SCW_API_URL.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                      required:
+                        - projectID
+                        - region
+                        - scalewaySecretName
+                      type: object
+                      x-kubernetes-validations:
+                        - message: controlPlaneEndpoint is required once set
+                          rule: '!has(oldSelf.controlPlaneEndpoint) || has(self.controlPlaneEndpoint)'
+                        - message: controlPlaneDNS cannot be added or removed
+                          rule: (has(self.network) && has(self.network.controlPlaneDNS)) == (has(oldSelf.network) && has(oldSelf.network.controlPlaneDNS))
+                        - message: privateNetwork cannot be added or removed
+                          rule: (has(self.network) && has(self.network.privateNetwork)) == (has(oldSelf.network) && has(oldSelf.network.privateNetwork))
+                        - message: private cannot be added or removed
+                          rule: (has(self.network) && has(self.network.controlPlaneLoadBalancer) && has(self.network.controlPlaneLoadBalancer.private)) == (has(oldSelf.network) && has(oldSelf.network.controlPlaneLoadBalancer) && has(oldSelf.network.controlPlaneLoadBalancer.private))
+                        - message: ip cannot be added or removed
+                          rule: (has(self.network) && has(self.network.controlPlaneLoadBalancer) && has(self.network.controlPlaneLoadBalancer.ip)) == (has(oldSelf.network) && has(oldSelf.network.controlPlaneLoadBalancer) && has(oldSelf.network.controlPlaneLoadBalancer.ip))
+                        - message: zone cannot be added or removed
+                          rule: (has(self.network) && has(self.network.controlPlaneLoadBalancer) && has(self.network.controlPlaneLoadBalancer.zone)) == (has(oldSelf.network) && has(oldSelf.network.controlPlaneLoadBalancer) && has(oldSelf.network.controlPlaneLoadBalancer.zone))
+                        - message: privateIP cannot be added or removed
+                          rule: (has(self.network) && has(self.network.controlPlaneLoadBalancer) && has(self.network.controlPlaneLoadBalancer.privateIP)) == (has(oldSelf.network) && has(oldSelf.network.controlPlaneLoadBalancer) && has(oldSelf.network.controlPlaneLoadBalancer.privateIP))
+                  required:
+                    - spec
+                  type: object
+              required:
+                - template
+              type: object
+          required:
+            - spec
           type: object
       served: true
       storage: true
