@@ -1,0 +1,29 @@
+suite: test creation of resources for Docker cluster
+set:
+  kommodity.provider.name: Docker
+tests:
+  - it: should create a DevCluster with the docker backend
+    template: templates/provider/docker/cluster.yaml
+    asserts:
+      - isKind:
+          of: DevCluster
+      - exists:
+          path: spec.backend.docker
+
+  - it: should set the Talos image on the docker backend of every DevMachineTemplate
+    template: templates/provider/docker/machinetemplate.yaml
+    set:
+      talos.version: v1.13.0
+    asserts:
+      - isKind:
+          of: DevMachineTemplate
+      - equal:
+          path: spec.template.spec.backend.docker.customImage
+          value: ghcr.io/siderolabs/talos:v1.13.0
+
+  - it: should reference the DevCluster
+    template: templates/provider/capi/cluster.yaml
+    asserts:
+      - equal:
+          path: spec.infrastructureRef.kind
+          value: DevCluster

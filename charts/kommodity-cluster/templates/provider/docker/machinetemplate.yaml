@@ -1,7 +1,7 @@
 {{- if eq .Values.kommodity.provider.name "Docker" }}
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: DockerMachineTemplate
+kind: DevMachineTemplate
 metadata:
   name: {{ .Release.Name }}-controlplane-{{ include "kommodity-cluster.machineSpecsHash" (dict "poolValues" .Values.kommodity.controlplane "allValues" .Values "root" $ "isControlPlane" true) }}
   namespace: {{ .Release.Namespace }}
@@ -17,12 +17,14 @@ spec:
         cluster.x-k8s.io/deployment-name: {{ .Release.Name }}-controlplane
         app.kubernetes.io/managed-by: kommodity
     spec:
-      customImage: ghcr.io/siderolabs/talos:{{ .Values.talos.version }}
+      backend:
+        docker:
+          customImage: ghcr.io/siderolabs/talos:{{ .Values.talos.version }}
 
 {{- range $name, $np := .Values.kommodity.nodepools }}
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: DockerMachineTemplate
+kind: DevMachineTemplate
 metadata:
   name: {{ $.Release.Name }}-worker-{{ $name }}
   namespace: {{ $.Release.Namespace }}
@@ -38,6 +40,8 @@ spec:
         cluster.x-k8s.io/deployment-name: {{ $.Release.Name }}-worker-{{ $name }}
         app.kubernetes.io/managed-by: kommodity
     spec:
-      customImage: ghcr.io/siderolabs/talos:{{ $.Values.talos.version }}
+      backend:
+        docker:
+          customImage: ghcr.io/siderolabs/talos:{{ $.Values.talos.version }}
 {{- end }}
 {{- end }}

@@ -41,6 +41,8 @@ spec:
         {{- if dig "publicGateway" "ip" "" .Values.kommodity.network }}
         ip: {{ .Values.kommodity.network.publicGateway.ip }}
         {{- end }}
-        enableSMTP: {{ dig "publicGateway" "enableSMTP" false .Values.kommodity.network }}
+        {{- if dig "publicGateway" "enableSMTP" false .Values.kommodity.network }}
+        {{- fail "kommodity.network.publicGateway.enableSMTP is not supported: the Scaleway provider dropped the field in v0.2. Remove the value and change the setting on the gateway in Scaleway. An existing gateway keeps its setting." }}
+        {{- end }}
   {{- end }}
 {{- end }}
