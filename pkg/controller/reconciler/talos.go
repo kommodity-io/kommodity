@@ -14,6 +14,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 )
 
+const controlPlaneRecorderName = "taloscontrolplane-controller"
+
 type talosModule struct{}
 
 // NewTalosModule creates a new module for Talos CAPI.
@@ -68,13 +70,16 @@ func setupTalosConfigWithManager(ctx context.Context, manager ctrl.Manager,
 
 func setupTalosControlPlaneWithManager(ctx context.Context, manager ctrl.Manager,
 	clusterCache clustercache.ClusterCache, opt controller.Options) error {
+	// GetEventRecorder would write to events.k8s.io, see coreEventRecorder.
+	recorder := manager.GetEventRecorderFor(controlPlaneRecorderName) //nolint:staticcheck // See above.
+
 	err := (&control_plane_controller.TalosControlPlaneReconciler{
 		Client:       manager.GetClient(),
 		APIReader:    manager.GetAPIReader(),
 		Log:          zapr.NewLogger(logging.FromContext(ctx)),
 		Scheme:       manager.GetScheme(),
 		ClusterCache: clusterCache,
-		Recorder:     manager.GetEventRecorder("taloscontrolplane-controller"),
+		Recorder:     coreEventRecorder{recorder: recorder},
 	}).SetupWithManager(manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup TalosControlPlane controller: %w", err)
