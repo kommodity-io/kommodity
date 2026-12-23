@@ -11,6 +11,8 @@ var (
 	ErrMissingOIDCConfig = errors.New("OIDC configuration is not set")
 	// ErrTimeoutWaitingForCRD indicates that the timeout waiting for CRD to be established.
 	ErrTimeoutWaitingForCRD = errors.New("timeout waiting for CRD to be established")
+	// ErrStoppedWaitingForCRDs indicates that the server stopped before the CRDs the controllers need were ready.
+	ErrStoppedWaitingForCRDs = errors.New("stopped before the CRDs were ready")
 	// ErrTimeoutWaitingForWebhook indicates that the timeout waiting for webhook to be ready.
 	ErrTimeoutWaitingForWebhook = errors.New("timeout waiting for webhook to be ready")
 	// ErrNoAdminGroupConfigured indicates that no admin group is configured.
