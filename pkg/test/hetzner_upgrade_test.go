@@ -502,7 +502,10 @@ func rowByHand(t *testing.T, run *upgradeRun) {
 	index := slices.IndexFunc(states, func(node helpers.NodeState) bool { return !node.ControlPlane })
 	byHand := states[index]
 
-	_, err = talosctl.Node(t.Context(), byHand.Address, "upgrade", "--wait",
+	index = slices.IndexFunc(states, func(node helpers.NodeState) bool { return node.ControlPlane })
+
+	// Through a control plane node: talosctl drains with a kubeconfig, which a worker does not serve.
+	_, err = talosctl.Via(t.Context(), states[index].Address, byHand.Address, "upgrade", "--wait",
 		"--image", hcloudInstaller(upgradeSchematic, upgradeTalosByHand))
 	require.NoError(t, err)
 
