@@ -114,7 +114,7 @@ func newAPIAggregatorServer(cfg *config.KommodityConfig,
 	}
 
 	err = aggregatorServer.GenericAPIServer.AddPostStartHook(
-		"start-controller-managers", startControllerManagersHook(cfg, genericServerConfig, scheme, crdsReady))
+		"start-controller-managers", startControllerManagersHook(cfg, genericServerConfig, providerCache, scheme, crdsReady))
 	if err != nil {
 		return nil, fmt.Errorf("failed to add post start hook for starting controller managers: %w", err)
 	}
@@ -277,6 +277,7 @@ func applyCRDsHook(cfg *config.KommodityConfig,
 // controller for a version they lack exits the process.
 func startControllerManagersHook(cfg *config.KommodityConfig,
 	genericServerConfig *genericapiserver.RecommendedConfig,
+	providerCache *provider.Cache,
 	scheme *runtime.Scheme,
 	crdsReady <-chan struct{}) genericapiserver.PostStartHookFunc {
 	return func(ctx genericapiserver.PostStartHookContext) error {
@@ -307,11 +308,17 @@ func startControllerManagersHook(cfg *config.KommodityConfig,
 			return fmt.Errorf("failed to get or create webhook serving cert: %w", err)
 		}
 
+		providerCRDs, err := providerCache.CRDs()
+		if err != nil {
+			return fmt.Errorf("failed to read the provider CRDs: %w", err)
+		}
+
 		ctlMgr, err := controller.NewAggregatedControllerManager(ctx, controller.AggregatedControllerManagerDeps{
 			KommodityConfig:     cfg,
 			GenericServerConfig: genericServerConfig,
 			Scheme:              scheme,
 			SigningKeyDeps:      signingKeyDeps,
+			ProviderCRDs:        providerCRDs,
 			WebhookCertPEM:      webhookCert,
 			WebhookKeyPEM:       webhookKey,
 		})

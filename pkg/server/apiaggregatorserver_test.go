@@ -17,7 +17,7 @@ func TestControllersWaitForCRDs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testEventuallyTick)
 	defer cancel()
 
-	hook := startControllerManagersHook(nil, nil, nil, make(chan struct{}))
+	hook := startControllerManagersHook(nil, nil, nil, nil, make(chan struct{}))
 
 	err := hook(genericapiserver.PostStartHookContext{Context: ctx})
 	require.ErrorIs(t, err, ErrStoppedWaitingForCRDs)
