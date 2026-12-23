@@ -26,8 +26,9 @@ COPY cmd ./cmd
 COPY apis ./apis
 COPY pkg ./pkg
 RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache \
+    K8S_VERSION="$(go list -m -f '{{.Version}}' k8s.io/kubernetes)" && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -ldflags "-X 'k8s.io/component-base/version.gitVersion=${VERSION}' -X 'k8s.io/component-base/version.gitTreeState=${TREE_STATE}' -X 'k8s.io/component-base/version.gitCommit=${COMMIT}'" \
+    go build -ldflags "-X 'github.com/kommodity-io/kommodity/pkg/version.Version=${VERSION}' -X 'k8s.io/component-base/version.gitVersion=${K8S_VERSION}' -X 'k8s.io/component-base/version.gitTreeState=${TREE_STATE}' -X 'k8s.io/component-base/version.gitCommit=${COMMIT}'" \
     -o bin/kommodity ./cmd/kommodity
 
 # Compress the binary for published images (COMPRESS=true). Local builds keep

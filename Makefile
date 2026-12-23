@@ -5,7 +5,9 @@ export TREE_STATE
 COMMIT			?= $(shell git rev-parse HEAD)
 export COMMIT
 BUILD_DATE		?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
-GO_FLAGS		:= -ldflags "-X 'k8s.io/component-base/version.gitVersion=$(VERSION)' -X 'k8s.io/component-base/version.gitTreeState=$(TREE_STATE)' -X 'k8s.io/component-base/version.buildDate=$(BUILD_DATE)' -X 'k8s.io/component-base/version.gitCommit=$(COMMIT)'"
+# The Kubernetes libraries read the version they emulate from gitVersion, so it must be theirs.
+K8S_VERSION		?= $(shell go list -m -f '{{.Version}}' k8s.io/kubernetes)
+GO_FLAGS		:= -ldflags "-X 'github.com/kommodity-io/kommodity/pkg/version.Version=$(VERSION)' -X 'k8s.io/component-base/version.gitVersion=$(K8S_VERSION)' -X 'k8s.io/component-base/version.gitTreeState=$(TREE_STATE)' -X 'k8s.io/component-base/version.buildDate=$(BUILD_DATE)' -X 'k8s.io/component-base/version.gitCommit=$(COMMIT)'"
 SOURCES			:= $(shell find . -name '*.go')
 UPX_FLAGS		?= -qq
 
