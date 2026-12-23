@@ -269,19 +269,12 @@ func moveKey(
 		return nil, copyRef{}, fmt.Errorf("failed to delete %s: %w", oldKey, err)
 	}
 
-	if !resp.Succeeded {
-		current = elseKV(resp)
-		if current == nil {
-			return nil, copyRef{}, undoCopy(ctx, store, copied)
-		}
-
-		return current, copied, nil
+	if alreadyDeleted(resp, entry.ModRevision) {
+		return nil, copyRef{}, undoCopy(ctx, store, copied)
 	}
 
-	// Kine reports deleting an already deleted key as success; the deleted
-	// row it returns then is the tombstone, not the version that was copied.
-	if deletedOtherRevision(resp, entry.ModRevision) {
-		return nil, copyRef{}, undoCopy(ctx, store, copied)
+	if !resp.Succeeded {
+		return elseKV(resp), copied, nil
 	}
 
 	return nil, copyRef{}, nil
@@ -413,11 +406,20 @@ func getKey(ctx context.Context, store clientv3.KV, key string) (*mvccpb.KeyValu
 	return resp.Kvs[0], nil
 }
 
-// deletedOtherRevision reports whether a successful compare-and-delete in
-// fact found the key already deleted: the row Kine reports as deleted is then
-// a tombstone with its own revision. It reports false if Kine reports no row,
-// so a copy is only ever undone on positive evidence.
-func deletedOtherRevision(resp *clientv3.TxnResponse, revision int64) bool {
+// alreadyDeleted reports whether a compare-and-delete at revision found the
+// key already deleted. Kine reports that in two ways:
+//   - v1.14.2 as success. The row it returns as deleted is then the tombstone,
+//     which has its own revision.
+//   - v0.17.10, a later release despite its number, as a failed compare whose
+//     Else branch reads no key.
+//
+// A success without a deleted row counts as a genuine delete, because v0.17.10
+// returns no row for those. So a copy is only undone on positive evidence.
+func alreadyDeleted(resp *clientv3.TxnResponse, revision int64) bool {
+	if !resp.Succeeded {
+		return elseKV(resp) == nil
+	}
+
 	for _, op := range resp.Responses {
 		deleted := op.GetResponseDeleteRange()
 		if deleted != nil && len(deleted.PrevKvs) > 0 {
