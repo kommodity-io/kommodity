@@ -148,3 +148,5 @@ spec:
       {{- if not (empty $installerPatch) }}
 {{ $installerPatch | nindent 6 }}
       {{- end }}
+      {{- $raidPatch := include "kommodity.talos.raidArrays" (dict "raidArrays" $cp.raidArrays) | trim }}
+      {{- include "kommodity-cluster.validateTalosDocuments" (dict "scope" "kommodity.controlplane" "talosVersion" (default (include "kommodity.talosVersion" $) (dig "talos" "version" "" $cp)) "patches" (list $mergedPatch $raidPatch $inlineManifests)) }}
