@@ -50,6 +50,7 @@ const (
 	envAzureDefaultCredentialSecret = "KOMMODITY_AZURE_DEFAULT_CREDENTIAL_SECRET"
 	envAzureARMDeletionGracePeriod  = "KOMMODITY_AZURE_ARM_DELETION_GRACE_PERIOD"
 	envInstanceName                 = "KOMMODITY_INSTANCE_NAME"
+	envInstallerRegistryAuthFile    = "KOMMODITY_INSTALLER_REGISTRY_AUTH_FILE"
 
 	defaultInstanceName                       = "kommodity"
 	defaultServerPort                         = 5000
@@ -103,6 +104,14 @@ type KommodityConfig struct {
 	DevelopmentMode         bool
 	InfrastructureProviders []Provider
 	AzureConfig             *AzureConfig
+	InPlaceConfig           *InPlaceConfig
+}
+
+// InPlaceConfig holds configuration for in-place Talos and Kubernetes upgrades.
+type InPlaceConfig struct {
+	// InstallerRegistryAuthFile is the path of a Docker config.json with credentials for the registries that hold
+	// Talos installer images. Empty means anonymous access.
+	InstallerRegistryAuthFile string
 }
 
 // AzureConfig holds configuration for the embedded Azure integration.
@@ -222,7 +231,12 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		DevelopmentMode:         developmentMode,
 		InfrastructureProviders: infrastructureProviders,
 		AzureConfig:             azureConfig,
+		InPlaceConfig:           getInPlaceConfig(),
 	}, nil
+}
+
+func getInPlaceConfig() *InPlaceConfig {
+	return &InPlaceConfig{InstallerRegistryAuthFile: os.Getenv(envInstallerRegistryAuthFile)}
 }
 
 func getAzureConfig(ctx context.Context) *AzureConfig {

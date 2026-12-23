@@ -438,6 +438,7 @@ The default audit policy is [`pkg/server/audit-policy.yaml`](pkg/server/audit-po
 | `KOMMODITY_OIDC_USERNAME_CLAIM`                    | OIDC claim used for the username                                        | `email`                                                      |
 | `KOMMODITY_OIDC_GROUPS_CLAIM`                      | OIDC claim used for groups                                              | `groups`                                                     |
 | `KOMMODITY_INFRASTRUCTURE_PROVIDERS`               | Comma-separated providers to enable                                     | all                                                          |
+| `KOMMODITY_INSTALLER_REGISTRY_AUTH_FILE`           | Docker `config.json` for pulling Talos installers                       | (none, anonymous)                                            |
 | `KOMMODITY_ATTESTATION_NONCE_TTL`                  | TTL for attestation nonces (e.g. `5m`, `1h`)                            | `5m`                                                         |
 | `KOMMODITY_AUDIT_POLICY_FILE_PATH`                 | Path to a custom Kubernetes audit policy file                           | embedded [`audit-policy.yaml`](pkg/server/audit-policy.yaml) |
 | `KOMMODITY_AUDIT_ENABLED`                          | Enable audit logging                                                    | `false`                                                      |
