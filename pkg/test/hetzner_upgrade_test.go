@@ -680,11 +680,12 @@ func TestHetznerManualCheck(t *testing.T) {
 	talosconfig, err := os.ReadFile(talosctl.Talosconfig)
 	require.NoError(t, err)
 
-	right := manualUpgrade(t, talosctl, talosconfig, addresses["worker"],
+	right := manualUpgrade(t, talosctl, talosconfig, addresses["control-plane"], addresses["worker"],
 		hcloudInstaller(upgradeSchematic, upgradeTalosTarget))
 	require.NoError(t, helpers.WriteResult(results, "manual-hcloud-installer", right))
 
-	wrong := manualUpgrade(t, talosctl, talosconfig, addresses["throwaway"], wrongInstaller)
+	wrong := manualUpgrade(t, talosctl, talosconfig, addresses["control-plane"], addresses["throwaway"],
+		wrongInstaller)
 	require.NoError(t, helpers.WriteResult(results, "manual-metal-installer", wrong))
 
 	assert.Empty(t, right.Error)
@@ -766,6 +767,7 @@ func manualUpgrade(
 	t *testing.T,
 	talosctl helpers.Talosctl,
 	talosconfig []byte,
+	endpoint string,
 	address string,
 	image string,
 ) manualResult {
@@ -784,11 +786,17 @@ func manualUpgrade(
 	done := make(chan error, 1)
 
 	go func() {
-		_, err := talosctl.Node(upgradeCtx, address, "upgrade", "--wait", "--image", image)
+		// Through the control plane node: talosctl drains with a kubeconfig, which a worker does not serve. It does
+		// not wait, because a node that comes back under another name never becomes ready for it.
+		_, err := talosctl.Via(upgradeCtx, endpoint, address, "upgrade", "--wait=false", "--image", image)
+		if err != nil {
+			cancel()
+		}
+
 		done <- err
 	}()
 
-	result.After, result.Reboot, err = helpers.WaitRebooted(ctx, talosconfig, address, before, upgradeNodeTimeout)
+	result.After, result.Reboot, err = helpers.WaitRebooted(upgradeCtx, talosconfig, address, before, upgradeNodeTimeout)
 	if err != nil {
 		result.Error = err.Error()
 	}

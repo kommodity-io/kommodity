@@ -41,7 +41,12 @@ func NewTalosctl(path string, workDir string, name string, talosconfig []byte) (
 
 // Node runs a command against one node and returns its output.
 func (t Talosctl) Node(ctx context.Context, address string, arguments ...string) (string, error) {
-	arguments = append([]string{"--talosconfig", t.Talosconfig, "-e", address, "-n", address}, arguments...)
+	return t.Via(ctx, address, address, arguments...)
+}
+
+// Via runs talosctl against one node through the API of another one.
+func (t Talosctl) Via(ctx context.Context, endpoint string, node string, arguments ...string) (string, error) {
+	arguments = append([]string{"--talosconfig", t.Talosconfig, "-e", endpoint, "-n", node}, arguments...)
 
 	return t.Run(ctx, arguments...)
 }
