@@ -22,6 +22,8 @@
 {{- $zones = list "" }}
 {{- end }}
 {{- $zoneCount := len $zones }}
+{{- /* In-place updates keep the machine count: a surge would create a new machine. */ -}}
+{{- $inPlace := eq (include "kommodity-cluster.upgradeStrategy" $.Values) "InPlace" }}
 {{- $npAnnotations := dig "annotations" (dict) $np }}
 {{- /* When autoscaling splits minReplicas across multiple zones, a zone can end up with a
        minimum of 0 (e.g. minReplicas 0 or 1 over 2 zones). Scaling such a node group up from
@@ -50,6 +52,7 @@
 {{- $_ := set $annotations "cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size" (printf "%v" $zoneMin) }}
 {{- $_ := set $annotations "cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size" (printf "%v" $zoneMax) }}
 {{- end }}
+{{- $annotations = mergeOverwrite $annotations (include "kommodity-cluster.upgradeAnnotations" (dict "poolValues" $np "allValues" $.Values) | fromJson) }}
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineDeployment
@@ -71,8 +74,8 @@ spec:
 {{- end }}
   strategy:
     rollingUpdate:
-      maxSurge: {{ dig "rollingUpdate" "maxSurge" 1 $np }}
-      maxUnavailable: {{ dig "rollingUpdate" "maxUnavailable" 0 $np }}
+      maxSurge: {{ dig "rollingUpdate" "maxSurge" (ternary 0 1 $inPlace) $np }}
+      maxUnavailable: {{ dig "rollingUpdate" "maxUnavailable" (ternary 1 0 $inPlace) $np }}
     type: RollingUpdate
   selector:
     matchLabels: null

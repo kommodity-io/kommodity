@@ -1,0 +1,561 @@
+suite: test in-place upgrades on Hetzner
+values:
+  - ../values.hetzner.yaml
+release:
+  name: test-cluster
+  namespace: default
+templates:
+  - templates/*
+# The values every InPlace test starts from.
+set:
+  kommodity.upgradeStrategy: InPlace
+  talos.version: v1.14.9
+  talos.installerImage: &installer factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba:v1.14.9
+tests:
+  # Opt-in annotations
+  - it: should annotate the TalosControlPlane
+    template: templates/talos/controlplane.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            kommodity.io/upgrade-strategy: InPlace
+
+  - it: should annotate the MachineDeployment and leave the machine template alone
+    template: templates/provider/capi/machinedeployment.yaml
+    set:
+      kommodity.nodepools.default.annotations:
+        example.com/owner: me
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            example.com/owner: me
+            kommodity.io/upgrade-strategy: InPlace
+      # An annotation in the template would be written to every Machine.
+      - notExists:
+          path: spec.template.metadata.annotations
+
+  - it: should keep the annotation out of the node annotations
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.annotations:
+        example.com/owner: me
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.strategicPatches[0]
+          pattern: kommodity.io/upgrade-strategy
+
+  - it: should not annotate anything with Replace
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.upgradeStrategy: Replace
+      talos.installerImage: ""
+    asserts:
+      - notExists:
+          path: metadata.annotations
+
+  - it: should treat a null strategy as Replace
+    template: templates/provider/capi/machinedeployment.yaml
+    set:
+      kommodity.upgradeStrategy: null
+      talos.installerImage: null
+    asserts:
+      - notExists:
+          path: metadata.annotations
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value:
+            maxSurge: 1
+            maxUnavailable: 0
+
+  # allowSchematicChange
+  - it: should annotate the control plane when a schematic change is allowed
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.allowSchematicChange: true
+    asserts:
+      - equal:
+          path: metadata.annotations["kommodity.io/allow-schematic-change"]
+          value: "true"
+
+  - it: should annotate the MachineDeployment when a schematic change is allowed
+    template: templates/provider/capi/machinedeployment.yaml
+    set:
+      talos.allowSchematicChange: true
+    asserts:
+      - equal:
+          path: metadata.annotations["kommodity.io/allow-schematic-change"]
+          value: "true"
+
+  - it: should let a nodepool disallow a schematic change that is allowed globally
+    template: templates/provider/capi/machinedeployment.yaml
+    set:
+      talos.allowSchematicChange: true
+      kommodity.nodepools.default.talos.allowSchematicChange: false
+    asserts:
+      - notExists:
+          path: metadata.annotations["kommodity.io/allow-schematic-change"]
+
+  - it: should let the control plane allow a schematic change on its own
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.controlplane.talos.allowSchematicChange: true
+    asserts:
+      - equal:
+          path: metadata.annotations["kommodity.io/allow-schematic-change"]
+          value: "true"
+
+  # Installer in the machine config
+  - it: should write an UnattendedInstallConfig on the control plane from Talos 1.14
+    template: templates/talos/controlplane.yaml
+    asserts:
+      - contains:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches
+          content: |
+            apiVersion: v1alpha1
+            kind: UnattendedInstallConfig
+            installer:
+              image: "factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba:v1.14.9"
+            provisioning:
+              diskSelector:
+                match: system_disk
+              wipe: false
+
+  - it: should write an UnattendedInstallConfig on workers from Talos 1.14
+    template: templates/talos/configtemplate.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.strategicPatches
+          content: |
+            apiVersion: v1alpha1
+            kind: UnattendedInstallConfig
+            installer:
+              image: "factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba:v1.14.9"
+            provisioning:
+              diskSelector:
+                match: system_disk
+              wipe: false
+
+  - it: should write machine.install on the control plane below Talos 1.14
+    template: templates/talos/controlplane.yaml
+    set:
+      <<: &talos113
+        talos.disableCNI: false
+        talos.disableKubeProxy: false
+        kommodity.global.machineConfig: null
+      talos.version: v1.13.14
+      talos.installerImage: registry.example.com:5000/installer:v1.13.14
+    asserts:
+      - contains:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches
+          content: |
+            machine:
+              install:
+                image: "registry.example.com:5000/installer:v1.13.14"
+
+  - it: should write machine.install on workers below Talos 1.14
+    template: templates/talos/configtemplate.yaml
+    set:
+      <<: *talos113
+      talos.version: v1.13.14
+      talos.installerImage: registry.example.com:5000/installer:v1.13.14
+    asserts:
+      - contains:
+          path: spec.template.spec.strategicPatches
+          content: |
+            machine:
+              install:
+                image: "registry.example.com:5000/installer:v1.13.14"
+
+  - it: should write the installer when a nodepool has no other patch
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.logLevel: ""
+      kommodity.global.machineConfig: null
+      kommodity.network.nameservers: []
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.strategicPatches
+          count: 1
+
+  - it: should not write an installer with Replace
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.upgradeStrategy: Replace
+      talos.installerImage: ""
+    asserts:
+      - notMatchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[-1:]
+          pattern: UnattendedInstallConfig
+
+  # Per pool overrides
+  - it: should resolve version, installer and form per nodepool
+    template: templates/talos/configtemplate.yaml
+    set:
+      <<: *talos113
+      kommodity.nodepools.default.talos:
+        version: v1.13.14
+        installerImage: factory.talos.dev/hcloud-installer/aaa:v1.13.14
+    asserts:
+      - equal:
+          path: spec.template.spec.talosVersion
+          value: v1.13.14
+      - contains:
+          path: spec.template.spec.strategicPatches
+          content: |
+            machine:
+              install:
+                image: "factory.talos.dev/hcloud-installer/aaa:v1.13.14"
+
+  - it: should not let a nodepool override reach the control plane
+    template: templates/talos/controlplane.yaml
+    set:
+      <<: *talos113
+      kommodity.nodepools.default.talos:
+        version: v1.13.14
+        installerImage: factory.talos.dev/hcloud-installer/aaa:v1.13.14
+    asserts:
+      - contains:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches
+          content: |
+            apiVersion: v1alpha1
+            kind: UnattendedInstallConfig
+            installer:
+              image: "factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba:v1.14.9"
+            provisioning:
+              diskSelector:
+                match: system_disk
+              wipe: false
+
+  - it: should resolve version, installer and form for the control plane
+    template: templates/talos/controlplane.yaml
+    set:
+      <<: *talos113
+      kommodity.controlplane.talos:
+        version: v1.13.14
+        installerImage: factory.talos.dev/hcloud-installer/aaa:v1.13.14
+    asserts:
+      - contains:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches
+          content: |
+            machine:
+              install:
+                image: "factory.talos.dev/hcloud-installer/aaa:v1.13.14"
+
+  - it: should render without a global installer when every pool has its own
+    template: templates/talos/configtemplate.yaml
+    set:
+      talos.installerImage: ""
+      kommodity.controlplane.talos.installerImage: *installer
+      kommodity.nodepools.default.talos.installerImage: *installer
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  # The two names differ only because of the installer. Update both when other hashed values change.
+  - it: should name the TalosConfigTemplate after the installer
+    template: templates/talos/configtemplate.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-cluster-worker-default-7cfa6f
+
+  - it: should rename the TalosConfigTemplate when a nodepool's installer changes
+    template: templates/talos/configtemplate.yaml
+    set:
+      kommodity.nodepools.default.talos.installerImage: factory.talos.dev/hcloud-installer/aaa:v1.14.9
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-cluster-worker-default-223ea8
+
+  - it: should reference the renamed TalosConfigTemplate from the MachineDeployment
+    template: templates/provider/capi/machinedeployment.yaml
+    set:
+      kommodity.nodepools.default.talos.installerImage: factory.talos.dev/hcloud-installer/aaa:v1.14.9
+    asserts:
+      - equal:
+          path: spec.template.spec.bootstrap.configRef.name
+          value: test-cluster-worker-default-223ea8
+
+  # Worker rollout
+  - it: should update workers one at a time without a surge
+    template: templates/provider/capi/machinedeployment.yaml
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value:
+            maxSurge: 0
+            maxUnavailable: 1
+
+  - it: should accept a rollingUpdate that says the same
+    template: templates/provider/capi/machinedeployment.yaml
+    set:
+      kommodity.nodepools.default.rollingUpdate:
+        maxSurge: 0
+        maxUnavailable: 1
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxSurge
+          value: 0
+
+  - it: should fail when a nodepool sets a surge
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.nodepools.default.rollingUpdate.maxSurge: 1
+    asserts:
+      - failedTemplate:
+          errorMessage: "kommodity.nodepools.default.rollingUpdate has maxSurge 1 and maxUnavailable 1, but kommodity.upgradeStrategy InPlace needs 0 and 1: a surge creates a new machine. Remove rollingUpdate"
+
+  # Refused values
+  - it: should fail on an unknown strategy
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.upgradeStrategy: inplace
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.upgradeStrategy must be Replace or InPlace, got "inplace"'
+
+  - it: should fail without an installer
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.installerImage: ""
+      kommodity.nodepools.default.talos.installerImage: *installer
+    asserts:
+      - failedTemplate:
+          errorMessage: "kommodity.controlplane: kommodity.upgradeStrategy InPlace needs an installer image. Set talos.installerImage, or kommodity.controlplane.talos.installerImage, to an hcloud installer tagged v1.14.9"
+
+  - it: should fail when an installer is set with Replace
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.upgradeStrategy: Replace
+    asserts:
+      - failedTemplate:
+          errorMessage: "talos.installerImage is set but kommodity.upgradeStrategy is Replace, which does not use it. Set kommodity.upgradeStrategy to InPlace, or remove the installer image"
+
+  - it: should fail when a nodepool sets an installer with Replace
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.upgradeStrategy: Replace
+      talos.installerImage: ""
+      kommodity.nodepools.default.talos.installerImage: *installer
+    asserts:
+      - failedTemplate:
+          errorMessage: "kommodity.nodepools.default.talos.installerImage is set but kommodity.upgradeStrategy is Replace, which does not use it. Set kommodity.upgradeStrategy to InPlace, or remove the installer image"
+
+  - it: should fail when the tag is not the Talos version
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14.2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'kommodity\.controlplane: installer image ".*:v1\.14\.9" has tag "v1\.14\.9" but the Talos version is v1\.14\.2\. The tag must be v1\.14\.2, optionally followed by a suffix'
+
+  - it: should fail when a nodepool overrides only its Talos version
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.nodepools.default.talos.version: v1.14.2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'kommodity\.nodepools\.default: .* A pool with its own talos\.version also needs its own talos\.installerImage'
+
+  - it: should accept a tag with a suffix after the version
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.installerImage: registry.example.com/installer:v1.14.9-custom2
+    asserts:
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[-1:]
+          pattern: 'image: "registry\.example\.com/installer:v1\.14\.9-custom2"'
+
+  - it: should accept a suffix after a pre-release version
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14.0-rc.1
+      talos.installerImage: registry.example.com/installer:v1.14.0-rc.1-custom
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: should fail on a pre-release installer for the final version
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14.0
+      talos.installerImage: registry.example.com/installer:v1.14.0-rc.1
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has tag "v1\.14\.0-rc\.1" but the Talos version is v1\.14\.0'
+
+  - it: should fail on a pre-release installer with a suffix for the final version
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14.0
+      talos.installerImage: registry.example.com/installer:v1.14.0-beta.2-custom
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has tag "v1\.14\.0-beta\.2-custom" but the Talos version is v1\.14\.0'
+
+  - it: should fail on a final installer for a pre-release version
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14.0-rc.1
+      talos.installerImage: registry.example.com/installer:v1.14.0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has tag "v1\.14\.0" but the Talos version is v1\.14\.0-rc\.1'
+
+  - it: should fail when the version is only the start of the tag's version
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14.1
+      talos.installerImage: registry.example.com/installer:v1.14.10
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has tag "v1\.14\.10" but the Talos version is v1\.14\.1'
+
+  - it: should fail on a suffix without a dash
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.installerImage: registry.example.com/installer:v1.14.9_custom
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has tag "v1\.14\.9_custom" but the Talos version is v1\.14\.9'
+
+  - it: should fail on a digest without a tag
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.installerImage: registry.example.com:5000/installer@sha256:376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has tag "" but the Talos version is v1\.14\.9'
+
+  - it: should accept a digest after the tag
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.installerImage: registry.example.com:5000/installer:v1.14.9@sha256:376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba
+    asserts:
+      - contains:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches
+          content: |
+            apiVersion: v1alpha1
+            kind: UnattendedInstallConfig
+            installer:
+              image: "registry.example.com:5000/installer:v1.14.9@sha256:376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
+            provisioning:
+              diskSelector:
+                match: system_disk
+              wipe: false
+
+  - it: should fail on a Talos version without a patch level
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.controlplane: kommodity.upgradeStrategy InPlace needs a full Talos version such as v1.14.9, got "v1.14"'
+
+  - it: should fail when a global patch sets machine.install
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.global.machineConfig.machine.install.disk: /dev/sda
+    asserts:
+      - failedTemplate:
+          errorMessage: "kommodity.global.machineConfig.machine.install conflicts with kommodity.upgradeStrategy InPlace: the chart writes the installer from talos.installerImage, and Talos accepts one installer configuration. Remove it"
+
+  - it: should fail when a control plane patch sets machine.install
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.controlplane.machineConfig.machine.install.image: *installer
+    asserts:
+      - failedTemplate:
+          errorPattern: '^.*kommodity\.controlplane\.machineConfig\.machine\.install conflicts'
+
+  # machineConfig holds one key per Talos document kind.
+  - it: should fail when machineConfig has an UnattendedInstallConfig
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.global.machineConfig.UnattendedInstallConfig.installer.image: *installer
+    asserts:
+      - failedTemplate:
+          errorPattern: 'kommodity\.global\.machineConfig\.UnattendedInstallConfig conflicts'
+
+  - it: should fail when machineConfig sets machine.install
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.nodepools.default.machineConfig.machine.install.disk: /dev/sda
+    asserts:
+      - failedTemplate:
+          errorPattern: 'kommodity\.nodepools\.default\.machineConfig\.machine\.install conflicts'
+
+  - it: should fail when extraDocuments has an UnattendedInstallConfig
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.controlplane.machineConfig.extraDocuments: |
+        ---
+        apiVersion: v1alpha1
+        kind: UnattendedInstallConfig
+    asserts:
+      - failedTemplate:
+          errorPattern: 'kommodity\.controlplane\.machineConfig\.extraDocuments UnattendedInstallConfig conflicts'
+
+  - it: should keep accepting machine.install patches with Replace
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.upgradeStrategy: Replace
+      talos.installerImage: ""
+      kommodity.global.machineConfig.machine.install.disk: /dev/sda
+    asserts:
+      - matchRegex:
+          path: spec.controlPlaneConfig.controlplane.strategicPatches[4]
+          pattern: "disk: /dev/sda"
+
+  # Other providers
+  - it: should fail on BYOT
+    template: templates/talos/controlplane.yaml
+    values: &byot
+      - ../values.byot.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "BYOT does not support kommodity\\.upgradeStrategy InPlace or talos\\.installerImage"
+
+  - it: should fail on BYOT with only an installer
+    template: templates/talos/controlplane.yaml
+    values: *byot
+    set:
+      kommodity.upgradeStrategy: Replace
+    asserts:
+      - failedTemplate:
+          errorPattern: "BYOT does not support kommodity\\.upgradeStrategy InPlace or talos\\.installerImage"
+
+  - it: should fail on Azure
+    template: templates/talos/controlplane.yaml
+    values:
+      - ../values.azure.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.upgradeStrategy InPlace and talos.installerImage are only supported on Hetzner, but kommodity.provider.name is "Azure". Remove both values to upgrade by replacing machines'
+
+  - it: should fail on Kubevirt
+    template: templates/talos/controlplane.yaml
+    values:
+      - ../values.kubevirt.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.upgradeStrategy InPlace and talos.installerImage are only supported on Hetzner, but kommodity.provider.name is "Kubevirt". Remove both values to upgrade by replacing machines'
+
+  - it: should fail on Scaleway
+    template: templates/talos/controlplane.yaml
+    values:
+      - ../values.scaleway.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.upgradeStrategy InPlace and talos.installerImage are only supported on Hetzner, but kommodity.provider.name is "Scaleway". Remove both values to upgrade by replacing machines'
+
+  - it: should fail on Docker
+    template: templates/talos/controlplane.yaml
+    set:
+      kommodity.provider.name: Docker
+    asserts:
+      - failedTemplate:
+          errorMessage: 'kommodity.upgradeStrategy InPlace and talos.installerImage are only supported on Hetzner, but kommodity.provider.name is "Docker". Remove both values to upgrade by replacing machines'

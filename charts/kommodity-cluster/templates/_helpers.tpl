@@ -192,6 +192,9 @@ Any values that should trigger a new Talos config template when changed should b
 {{- $_ := set $data "logLevel" (default "" (index (index .allValues "kommodity") "logLevel")) -}}
 {{- $talosVersion := default .allValues.talos.version (dig "talos" "version" "" .poolValues) -}}
 {{- $_ := set $data "talosVersion" $talosVersion -}}
+{{- with (include "kommodity-cluster.installerImage" .) -}}
+	{{- $_ := set $data "installerImage" . -}}
+{{- end -}}
 
 {{- $_ := set $data "kmsEnabled" .allValues.kommodity.kms.enabled -}}
 {{- if .allValues.kommodity.kms.enabled -}}
