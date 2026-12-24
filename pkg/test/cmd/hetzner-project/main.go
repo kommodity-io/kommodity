@@ -41,7 +41,8 @@ func run(args []string) error {
 
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	runID := flags.String("run", "", "ID of the test run")
-	manual := flags.Bool("manual", false, "estimate the manual check")
+	mode := flags.String("mode", "matrix", "what to estimate: matrix, manual, soak or smoke")
+	soakMinutes := flags.Int("soak-minutes", 0, "how long the soak starts upgrades")
 	steps := flags.String("steps", "", "matrix rows, separated by spaces")
 	config := helpers.HetznerPlanConfig{}
 	flags.StringVar(&config.ServerType, "server-type", "", "server type of the nodes")
@@ -61,7 +62,7 @@ func run(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	err = execute(ctx, args[0], *runID, plan(*manual, *steps, config))
+	err = execute(ctx, args[0], *runID, plan(*mode, *steps, *soakMinutes, config))
 	if err != nil {
 		return fmt.Errorf("%s: %w", args[0], err)
 	}
@@ -69,12 +70,17 @@ func run(args []string) error {
 	return nil
 }
 
-func plan(manual bool, steps string, config helpers.HetznerPlanConfig) helpers.HetznerPlan {
-	if manual {
+func plan(mode string, steps string, soakMinutes int, config helpers.HetznerPlanConfig) helpers.HetznerPlan {
+	switch mode {
+	case "manual":
 		return helpers.NewHetznerManualPlan(config)
+	case "soak":
+		return helpers.NewHetznerSoakPlan(soakMinutes, config)
+	case "smoke":
+		return helpers.NewHetznerSmokePlan(config)
+	default:
+		return helpers.NewHetznerUpgradePlan(strings.Fields(steps), config)
 	}
-
-	return helpers.NewHetznerUpgradePlan(strings.Fields(steps), config)
 }
 
 //nolint:wrapcheck // run adds the name of the command

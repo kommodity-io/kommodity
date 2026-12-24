@@ -28,4 +28,6 @@ var (
 	errNoOSVersion             = errors.New("the node reports no Talos version")
 	errNoMachine               = errors.New("no such machine")
 	errNodeUnreachable         = errors.New("the node did not come back")
+	errUpdateFailed            = errors.New("an update failed")
+	errContainerCrashed        = errors.New("kommodity crashed")
 )

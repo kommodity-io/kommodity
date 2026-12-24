@@ -41,9 +41,12 @@ const (
 	UpgradeStateAnnotation = "bootstrap.cluster.x-k8s.io/in-place-upgrade"
 
 	updateInProgressAnnotation = "in-place-updates.internal.cluster.x-k8s.io/update-in-progress"
+	skipRemediationAnnotation  = "cluster.x-k8s.io/skip-remediation"
+	updateFailedReason         = "InPlaceUpdateFailed"
 	controlPlaneLabel          = "cluster.x-k8s.io/control-plane"
 	clusterNameLabel           = "cluster.x-k8s.io/cluster-name"
 	capiGroup                  = "cluster.x-k8s.io"
+	currentAPIVersion          = "v1beta2"
 	upgradeNamespace           = "default"
 	hetznerProviderIDPrefix    = "hcloud://"
 
@@ -298,6 +301,7 @@ func (c *UpgradeCluster) Observe(ctx context.Context) (Sample, error) {
 func observeMachine(machine unstructured.Unstructured) NodeObservation {
 	_, controlPlane := machine.GetLabels()[controlPlaneLabel]
 	_, updating := machine.GetAnnotations()[updateInProgressAnnotation]
+	_, skipRemediation := machine.GetAnnotations()[skipRemediationAnnotation]
 
 	var state struct {
 		Phase string `json:"phase"`
@@ -313,8 +317,24 @@ func observeMachine(machine unstructured.Unstructured) NodeObservation {
 
 	return NodeObservation{
 		Machine: machine.GetName(), ControlPlane: controlPlane, Address: machineAddress(machine),
-		Phase: state.Phase, Updating: updating,
+		Phase: state.Phase, Updating: updating, SkipRemediation: skipRemediation, Failed: updateFailure(machine),
 	}
+}
+
+// updateFailure returns the message of a failed in-place update.
+func updateFailure(machine unstructured.Unstructured) string {
+	conditions, _, _ := unstructured.NestedSlice(machine.Object, "status", "conditions")
+
+	for _, item := range conditions {
+		condition, _ := item.(map[string]any)
+		if condition["reason"] == updateFailedReason {
+			message, _ := condition["message"].(string)
+
+			return message
+		}
+	}
+
+	return ""
 }
 
 // machineAddress returns the public IPv4 address CAPH reports.
@@ -750,7 +770,7 @@ func (c *UpgradeCluster) Watch(ctx context.Context) (*Watcher, error) {
 // resource returns a client for the current version of a CAPI or Talos kind.
 func (c *UpgradeCluster) resource(group string, name string) dynamic.ResourceInterface {
 	return c.dynamicClient.Resource(schema.GroupVersionResource{
-		Group: group, Version: "v1beta2", Resource: name,
+		Group: group, Version: currentAPIVersion, Resource: name,
 	}).Namespace(upgradeNamespace)
 }
 
@@ -926,9 +946,13 @@ func StartContainer(ctx context.Context, name string, server string, timeout tim
 		return err
 	}
 
+	return waitServerReady(ctx, name, server, timeout)
+}
+
+func waitServerReady(ctx context.Context, name string, server string, timeout time.Duration) error {
 	client := &http.Client{Timeout: requestTimeout}
 
-	err = k8s_wait.PollUntilContextTimeout(ctx, time.Second, timeout, true,
+	err := k8s_wait.PollUntilContextTimeout(ctx, time.Second, timeout, true,
 		func(pollCtx context.Context) (bool, error) {
 			request, err := http.NewRequestWithContext(pollCtx, http.MethodGet, server+"/readyz", nil)
 			if err != nil {

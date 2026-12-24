@@ -22,11 +22,15 @@ type NodeObservation struct {
 	Phase string `json:"phase,omitempty"`
 	// Updating is true from the moment CAPI selects the machine for an in-place update until it is done.
 	Updating bool `json:"updating"`
+	// SkipRemediation is true while kommodity keeps health checks from replacing the machine.
+	SkipRemediation bool `json:"skipRemediation,omitempty"`
+	// Failed is the message of a failed update. kommodity may still try again.
+	Failed string `json:"failed,omitempty"`
 }
 
 // idle reports whether the node takes workloads and nothing is being done to it.
 func (n NodeObservation) idle() bool {
-	return n.Ready && !n.Cordoned && !n.Updating && n.Phase == ""
+	return n.Ready && !n.Cordoned && !n.Updating && n.Phase == "" && !n.SkipRemediation && n.Failed == ""
 }
 
 // startedSince reports whether the upgrade of this node has begun.
@@ -96,8 +100,9 @@ func CheckOneAtATime(samples []Sample) error {
 	return nil
 }
 
-// CheckControlPlaneFirst fails when a worker starts while a control plane node still runs an old version.
-func CheckControlPlaneFirst(samples []Sample, target UpgradeTarget) error {
+// CheckControlPlaneFirst fails when a worker starts while a control plane node still runs an old version. The reboot of
+// a machine that the test reset does not count as a start.
+func CheckControlPlaneFirst(samples []Sample, target UpgradeTarget, reset ...string) error {
 	if len(samples) == 0 {
 		return fmt.Errorf("%w: nothing was observed", errUpgradeOrder)
 	}
@@ -108,6 +113,14 @@ func CheckControlPlaneFirst(samples []Sample, target UpgradeTarget) error {
 	}
 
 	for _, sample := range samples {
+		for _, node := range sample.Nodes {
+			if slices.Contains(reset, node.Machine) && node.BootID != "" {
+				old := before[node.Machine]
+				old.BootID = node.BootID
+				before[node.Machine] = old
+			}
+		}
+
 		pending, started := splitProgress(sample, before, target)
 		if len(pending) > 0 && len(started) > 0 {
 			return fmt.Errorf("%w: at %s workers %v had started while control plane nodes %v were pending",

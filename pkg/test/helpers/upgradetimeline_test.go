@@ -80,6 +80,13 @@ func TestUpgradeOrderChecksFindWrongOrder(t *testing.T) {
 	require.ErrorContains(t, helpers.CheckControlPlaneFirst(workerFirst, target), "workers [w] had started")
 	require.Error(t, helpers.CheckControlPlaneFirst(nil, target))
 
+	rebooted := start[1]
+	rebooted.BootID = "after a reset"
+	resetFirst := timeline(start, [2]helpers.NodeObservation{start[0], rebooted})
+	require.Error(t, helpers.CheckControlPlaneFirst(resetFirst, target))
+	require.NoError(t, helpers.CheckControlPlaneFirst(resetFirst, target, "w"))
+	require.Error(t, helpers.CheckControlPlaneFirst(workerFirst, target, "w"), "a reset does not excuse an upgrade")
+
 	kubernetesFirst := timeline(start,
 		[2]helpers.NodeObservation{observed("cp", oldTalos, newKubernetes), start[1]})
 	require.ErrorContains(t, helpers.CheckTalosBeforeKubernetes(kubernetesFirst, target), "ran Kubernetes "+newKubernetes)
@@ -145,12 +152,16 @@ func TestObserveObjects(t *testing.T) {
 	}
 	machine := unstructured.Unstructured{Object: map[string]any{"status": map[string]any{
 		"addresses": addresses,
+		"conditions": []any{map[string]any{
+			"type": "Updating", "reason": "InPlaceUpdateFailed", "message": "Talos rolled back",
+		}},
 	}, "metadata": map[string]any{
 		"name":   "cp",
 		"labels": map[string]any{"cluster.x-k8s.io/control-plane": ""},
 		"annotations": map[string]any{
 			helpers.UpgradeStateAnnotation:                                  `{"phase":"Rebooting","bootID":"1"}`,
 			"in-place-updates.internal.cluster.x-k8s.io/update-in-progress": "",
+			"cluster.x-k8s.io/skip-remediation":                             "kommodity.io/in-place-upgrade",
 		},
 	}}}
 	node := corev1.Node{
@@ -167,6 +178,7 @@ func TestObserveObjects(t *testing.T) {
 	assert.Equal(t, helpers.NodeObservation{
 		Machine: "cp", ControlPlane: true, Node: "node-1", Address: "192.0.2.1", BootID: "2", Talos: newTalos,
 		Kubernetes: oldKubernetes, Ready: true, Cordoned: true, Phase: "Rebooting", Updating: true,
+		SkipRemediation: true, Failed: "Talos rolled back",
 	}, helpers.ObserveObjects(machine, node))
 }
 

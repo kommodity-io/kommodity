@@ -6,8 +6,11 @@
 # to start otherwise, and it fails if anything is left at the end.
 #
 # Usage:
-#   hetzner-upgrade-e2e.sh estimate             print the cost and stop
+#   hetzner-upgrade-e2e.sh estimate [mode]      print the cost and stop, mode is
+#                                               matrix, manual, soak or smoke
 #   hetzner-upgrade-e2e.sh run                  rows of the upgrade matrix
+#   hetzner-upgrade-e2e.sh smoke                one upgrade of a small cluster
+#   hetzner-upgrade-e2e.sh soak                 random upgrades with random faults
 #   hetzner-upgrade-e2e.sh manual               talosctl only, no kommodity
 #   hetzner-upgrade-e2e.sh step <row> <run-id>  one row on a kept run
 #   hetzner-upgrade-e2e.sh cleanup <run-id>     delete a kept or killed run
@@ -17,6 +20,8 @@
 #   HCLOUD_CONTEXT   context of the hcloud CLI to take the token from
 #   PROFILE          full (3 control plane nodes, 2 workers) or small (1 and 1)
 #   STEPS            rows to run, default "1 2 7 3 6 4 5 18 8"
+#   SOAK_MINUTES     how long the soak starts new upgrades, default 120
+#   SOAK_SEED        number that repeats the upgrades and faults of a soak
 #   KEEP             1 leaves the clusters running for the step command
 #   SERVER_TYPE, LOCATION, KOMMODITY_IMAGE, RESULTS_DIR, TEST_TIMEOUT
 
@@ -40,11 +45,13 @@ readonly DELETE_TIMEOUT="8m"
 
 PROFILE="${PROFILE:-full}"
 STEPS="${STEPS:-1 2 7 3 6 4 5 18 8}"
+SOAK_MINUTES="${SOAK_MINUTES:-120}"
+SOAK_SEED="${SOAK_SEED:-$(date +%s)}"
 KEEP="${KEEP:-0}"
 SERVER_TYPE="${SERVER_TYPE:-cpx22}"
 LOCATION="${LOCATION:-fsn1}"
 KOMMODITY_IMAGE="${KOMMODITY_IMAGE:-kommodity:latest}"
-TEST_TIMEOUT="${TEST_TIMEOUT:-10h}"
+TEST_TIMEOUT="${TEST_TIMEOUT:-}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly REPO_ROOT
@@ -155,10 +162,7 @@ set_profile() {
 }
 
 estimate() {
-  local manual=false
-  [[ "$1" == "manual" ]] && manual=true
-
-  project estimate -manual="$manual" -server-type "$SERVER_TYPE" -location "$LOCATION" \
+  project estimate -mode "$1" -soak-minutes "$SOAK_MINUTES" -server-type "$SERVER_TYPE" -location "$LOCATION" \
     -control-planes "$control_planes" -workers "$workers" -steps "$STEPS"
 }
 
@@ -242,16 +246,25 @@ start_kommodity() {
     --env POSTGRES_PASSWORD=kommodity --env POSTGRES_DB=kommodity "$POSTGRES_IMAGE" >/dev/null
   wait_until "$READY_TIMEOUT_SECONDS" postgres_ready || die "postgres did not become ready"
   # A fixed port, because the test kills and starts this container.
-  docker run --detach --name "$container" --network "$container" \
-    --publish "127.0.0.1:${server##*:}:5000" \
+  kommodity_container run --detach --name "$container" --publish "127.0.0.1:${server##*:}:5000"
+  if [[ "$1" == "soak" ]]; then
+    # The test starts it for a while beside the first one.
+    kommodity_container create --name "$container-second"
+  fi
+
+  wait_until "$READY_TIMEOUT_SECONDS" server_ready || die "kommodity did not become ready"
+}
+
+# Runs or creates a kommodity container. kommodity exits when it loses its leader lease and counts on being started
+# again. Docker does that after a failure, but not after docker kill or docker stop.
+kommodity_container() {
+  docker "$@" --network "$container" --restart on-failure \
     --env "KOMMODITY_DB_URI=postgres://kommodity:kommodity@$container-postgres:5432/kommodity?sslmode=disable" \
     --env KOMMODITY_KINE_URI=unix:///tmp/kine.sock \
     --env KOMMODITY_INSECURE_DISABLE_AUTHENTICATION=true \
     --env KOMMODITY_INFRASTRUCTURE_PROVIDERS=hetzner \
     --env KOMMODITY_IN_PLACE_UPGRADES_ENABLED=true \
     "$KOMMODITY_IMAGE" >/dev/null
-
-  wait_until "$READY_TIMEOUT_SECONDS" server_ready || die "kommodity did not become ready"
 }
 
 server_ready() { curl -fsS -o /dev/null --max-time 2 "$server/readyz" 2>/dev/null; }
@@ -275,8 +288,9 @@ run_test() {
     E2E_KOMMODITY_CONTAINER="$container" E2E_STEPS="$STEPS" E2E_ATTACH="$attach" \
     E2E_SERVER_TYPE="$SERVER_TYPE" E2E_LOCATION="$LOCATION" \
     E2E_CONTROL_PLANES="$control_planes" E2E_WORKERS="$workers" \
+    E2E_SOAK_MINUTES="$SOAK_MINUTES" E2E_SOAK_SEED="$SOAK_SEED" \
     KOMMODITY_TEST_SERVER="$server" TALOSCTL="$talosctl" \
-    with_token run_child "$test_binary" -test.v -test.run "^$name\$" -test.timeout "$TEST_TIMEOUT"
+    with_token run_child "$test_binary" -test.v -test.run "^$name\$" -test.timeout "${TEST_TIMEOUT:-10h}"
 }
 
 # Deletes everything. Each part runs even if the one before it failed, because
@@ -286,7 +300,17 @@ cleanup() {
 
   log "cleaning up run $run_id, do not interrupt"
 
+  if docker container inspect "$container-second" >/dev/null 2>&1; then
+    save_log "$container-second" kommodity-second
+    docker rm --force "$container-second" >/dev/null
+  fi
+
   if docker container inspect "$container" >/dev/null 2>&1; then
+    # The soak may have stopped while the database was paused. kommodity then exits soon, so it starts afresh.
+    if docker unpause "$container-postgres" >/dev/null 2>&1; then
+      docker kill "$container" >/dev/null 2>&1
+    fi
+
     # The controllers delete a cluster in the right order. They may be down
     # because the test was stopped while it had killed them.
     docker start "$container" >/dev/null
@@ -309,6 +333,7 @@ cleanup() {
   fi
 
   verify_empty || failed=1
+  drop_results_with_token
 
   if ((failed)); then
     printf '\n%s\n' \
@@ -336,15 +361,20 @@ verify_empty() {
 }
 
 save_log() {
-  local file="$results_dir/$2.log"
   mkdir -p "$results_dir"
-  docker logs "$1" >"$file" 2>&1
+  docker logs "$1" >"$results_dir/$2.log" 2>&1
+}
+
+drop_results_with_token() {
+  local file
+
+  [[ -d "$results_dir" ]] || return 0
 
   # The token goes to grep through a pipe, not on its command line.
-  if grep -qFf <(printf '%s\n' "$token") "$file"; then
+  grep -rlFf <(printf '%s\n' "$token") "$results_dir" | while IFS= read -r file; do
     rm -f "$file"
     log "deleted $file, it contained the API token"
-  fi
+  done
 }
 
 on_exit() {
@@ -364,6 +394,7 @@ on_exit() {
   stop_child
 
   if [[ "$KEEP" == 1 ]]; then
+    drop_results_with_token
     printf '\n%s\n' "KEPT: run $run_id is still running and costs money. Delete it with:" \
       "  scripts/hetzner-upgrade-e2e.sh cleanup $run_id"
     exit "$code"
@@ -392,7 +423,10 @@ prepare() {
   require go curl tar
   [[ "$mode" == "manual" ]] || require docker helm kubectl
   load_token
+  [[ "$mode" != "smoke" ]] || PROFILE=small
   set_profile
+  [[ "$SOAK_MINUTES" =~ ^[1-9][0-9]{0,4}$ ]] || die "SOAK_MINUTES must be a number of minutes"
+  [[ "$SOAK_SEED" =~ ^[0-9]{1,18}$ ]] || die "SOAK_SEED must be a number"
 
   run_id="e2e-$(date +%m%d%H%M%S)"
   set_paths
@@ -407,13 +441,13 @@ prepare() {
 }
 
 run() {
-  local mode="$1" talos="$2" version
+  local mode="$1" talos="$2"
 
   prepare "$mode"
   project check -run "$run_id"
   estimate "$mode"
 
-  if [[ "$mode" == "matrix" ]]; then
+  if [[ "$mode" != "manual" ]]; then
     docker image inspect "$KOMMODITY_IMAGE" >/dev/null 2>&1 ||
       die "there is no image $KOMMODITY_IMAGE, run make build-image"
   fi
@@ -438,11 +472,25 @@ run() {
     return
   fi
 
-  start_kommodity
-  for version in "$TALOS_START" "$TALOS_TARGET"; do
-    upload_snapshot "$version"
-  done
-  run_test TestHetznerInPlaceUpgrade
+  start_kommodity "$mode"
+  upload_snapshot "$TALOS_START"
+
+  if [[ "$mode" == "soak" ]]; then
+    # No server is created after the first upgrade, so there is no other snapshot. An upgrade that has started is
+    # finished after the time is over.
+    TEST_TIMEOUT="${TEST_TIMEOUT:-$((SOAK_MINUTES + 240))m}"
+    log "the soak starts upgrades for $SOAK_MINUTES minutes. To repeat it, set SOAK_SEED=$SOAK_SEED PROFILE=$PROFILE"
+    run_test TestHetznerSoak
+
+    return
+  fi
+
+  upload_snapshot "$TALOS_TARGET"
+  if [[ "$mode" == "smoke" ]]; then
+    run_test TestHetznerSmoke
+  else
+    run_test TestHetznerInPlaceUpgrade
+  fi
 }
 
 # Finds a run that was kept or killed.
@@ -499,10 +547,13 @@ cleanup_run() {
 
 case "${1:-}" in
   estimate)
-    prepare matrix
-    estimate matrix
+    mode="${2:-matrix}"
+    [[ "$mode" =~ ^(matrix|manual|soak|smoke)$ ]] || usage
+    prepare "$mode"
+    estimate "$mode"
     ;;
   run) run matrix "$TALOS_TARGET" ;;
+  smoke | soak) run "$1" "$TALOS_TARGET" ;;
   manual) run manual "$TALOS_MANUAL" ;;
   step)
     [[ $# -eq 3 ]] || usage

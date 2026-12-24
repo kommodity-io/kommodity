@@ -131,6 +131,8 @@ type upgradeRun struct {
 	cluster *helpers.UpgradeCluster
 	values  helpers.ClusterValues
 	result  *helpers.RowResult
+	// reset are the machines the test reset during the change that runs.
+	reset []string
 }
 
 func upgradeRows() map[string]upgradeRow {
@@ -154,9 +156,7 @@ func TestHetznerInPlaceUpgrade(t *testing.T) {
 	test := newUpgradeTest(t)
 	steps := strings.Fields(requireEnv(t, "E2E_STEPS"))
 
-	client, err := kubernetes.NewForConfig(env.KommodityCfg)
-	require.NoError(t, err)
-	require.NoError(t, helpers.CreateHetznerSecret(t.Context(), client, "default"))
+	createUpgradeSecret(t)
 
 	for _, group := range helpers.HetznerStepGroups() {
 		selected := slices.DeleteFunc(slices.Clone(group.Steps), func(step string) bool {
@@ -176,13 +176,33 @@ func TestHetznerInPlaceUpgrade(t *testing.T) {
 	}
 }
 
-func (u upgradeTest) runGroup(t *testing.T, name string, steps []string) {
+// TestHetznerSmoke runs the shortest proof of a release: create a cluster, opt in, and change Talos and Kubernetes
+// together.
+//
+//nolint:paralleltest // It shares the project with the other Hetzner tests.
+func TestHetznerSmoke(t *testing.T) {
+	test := newUpgradeTest(t)
+
+	createUpgradeSecret(t)
+	test.runGroup(t, "smoke", []string{"2", "5"})
+}
+
+func createUpgradeSecret(t *testing.T) {
+	t.Helper()
+
+	client, err := kubernetes.NewForConfig(env.KommodityCfg)
+	require.NoError(t, err)
+	require.NoError(t, helpers.CreateHetznerSecret(t.Context(), client, "default"))
+}
+
+// newRun returns the handle on a cluster that starts at the oldest versions with the strategy Replace.
+func (u upgradeTest) newRun(t *testing.T, name string) *upgradeRun {
 	t.Helper()
 
 	cluster, err := helpers.NewUpgradeCluster(u.runID+"-"+name, env.KommodityCfg, u.workDir)
 	require.NoError(t, err)
 
-	run := &upgradeRun{upgradeTest: u, cluster: cluster, values: helpers.ClusterValues{
+	return &upgradeRun{upgradeTest: u, cluster: cluster, values: helpers.ClusterValues{
 		Name:          cluster.Name,
 		Talos:         upgradeTalosStart,
 		Kubernetes:    upgradeKubernetesStart,
@@ -192,6 +212,13 @@ func (u upgradeTest) runGroup(t *testing.T, name string, steps []string) {
 		ServerType:    u.plan.ServerType,
 		Location:      u.plan.Location,
 	}}
+}
+
+func (u upgradeTest) runGroup(t *testing.T, name string, steps []string) {
+	t.Helper()
+
+	run := u.newRun(t, name)
+	cluster := run.cluster
 
 	exists, err := cluster.Exists(t.Context())
 	require.NoError(t, err)
@@ -291,6 +318,7 @@ func (u *upgradeRun) change(t *testing.T, values helpers.ClusterValues, meanwhil
 
 	added := values.Workers - u.values.Workers
 
+	u.reset = nil
 	u.result.Before = u.states(t)
 
 	watcher, err := u.cluster.Watch(t.Context())
@@ -325,15 +353,20 @@ func (u *upgradeRun) change(t *testing.T, values helpers.ClusterValues, meanwhil
 
 	target := helpers.UpgradeTarget{Talos: values.Talos, Kubernetes: values.Kubernetes}
 	if added == 0 {
-		require.NoError(t, helpers.CheckControlPlaneFirst(u.result.Samples, target))
+		require.NoError(t, helpers.CheckControlPlaneFirst(u.result.Samples, target, u.reset...))
 	}
 
 	availability := u.result.Availability
 	u.notef("API server: %d of %d probes failed, longest outage %s",
 		availability.Failures, availability.Probes, availability.LongestOutage.Round(time.Second))
 
+	maxOutage := upgradeMaxOutage
+	if len(u.reset) > 0 {
+		maxOutage *= 2 // A connection to a node without power has to time out first.
+	}
+
 	if values.ControlPlanes >= highlyAvailable {
-		assert.LessOrEqual(t, availability.LongestOutage, upgradeMaxOutage)
+		assert.LessOrEqual(t, availability.LongestOutage, maxOutage)
 	}
 }
 

@@ -30,6 +30,21 @@ func SweepHetznerRunWithClient(
 	return sweepHetznerRun(ctx, client, run, interval, timeout)
 }
 
+// ResetHetznerServerWithClient exposes the reset with a client.
+func ResetHetznerServerWithClient(
+	ctx context.Context,
+	client *hcloud.Client,
+	clusterName string,
+	serverID int64,
+) error {
+	return resetHetznerServer(ctx, client, clusterName, serverID)
+}
+
+// Redact exposes what is removed from a saved object.
+func Redact(object map[string]any) {
+	redact(object)
+}
+
 // Record exposes adding a probe at a given time.
 func (a *Availability) Record(now time.Time, err error) {
 	a.record(now, err)

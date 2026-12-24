@@ -48,6 +48,7 @@ type API struct {
 	nextID    int64
 	resources []Resource
 	deleted   []string
+	reset     []string
 }
 
 // New starts a fake API that stops with the test.
@@ -61,6 +62,7 @@ func New(t *testing.T) *API {
 	mux.HandleFunc("GET /server_types", handleServerTypes)
 	mux.HandleFunc("GET /{kind}", api.handleList)
 	mux.HandleFunc("DELETE /{kind}/{id}", api.handleDelete)
+	mux.HandleFunc("POST /servers/{id}/actions/reset", api.handleReset)
 
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -94,6 +96,14 @@ func (a *API) Deleted() []string {
 	defer a.mutex.Unlock()
 
 	return slices.Clone(a.deleted)
+}
+
+// Reset returns the IDs of the servers that were reset, in order.
+func (a *API) Reset() []string {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+
+	return slices.Clone(a.reset)
 }
 
 func names(resources []Resource) []string {
@@ -195,6 +205,15 @@ func (a *API) handleDelete(writer http.ResponseWriter, request *http.Request) {
 	a.resources = slices.Delete(a.resources, index, index+1)
 
 	writer.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) handleReset(writer http.ResponseWriter, request *http.Request) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+
+	a.reset = append(a.reset, request.PathValue("id"))
+
+	reply(writer, http.StatusCreated, map[string]any{"action": map[string]any{"id": 1, "status": "success"}})
 }
 
 func handlePricing(writer http.ResponseWriter, _ *http.Request) {

@@ -24,10 +24,10 @@ func TestSweepHetznerRunDeletesOnlyTheRun(t *testing.T) {
 
 	api := fakehetzner.New(t)
 	client := hcloud.NewClient(hcloud.WithEndpoint(api.URL), hcloud.WithToken("dummy"))
-	cluster := map[string]string{"caph-cluster-e2e-1-b": "owned"}
+	cluster := map[string]string{"caph-cluster-e2e-1-s12": "owned"}
 	labelled := map[string]string{helpers.HetznerRunLabel: "e2e-1"}
 
-	for _, kind := range []string{"networks", "placement_groups", "load_balancers", "servers"} {
+	for _, kind := range []string{"networks", "placement_groups", "load_balancers", serversKind} {
 		api.Add(fakehetzner.Resource{Kind: kind, Name: "cluster", Labels: cluster})
 		api.Add(fakehetzner.Resource{Kind: kind, Name: ownName, Labels: labelled})
 	}

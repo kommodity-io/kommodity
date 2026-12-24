@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,6 +34,15 @@ const (
 	// failEnv and hangEnv name the call that fails or hangs, as the stub logs it: program and first words.
 	failEnv = "STUB_FAIL"
 	hangEnv = "STUB_HANG"
+	// faultEnv holds docker commands that the stub of the test runs before it fails or hangs, separated by commas. In
+	// them RUN stands for the name of the kommodity container.
+	faultEnv = "STUB_FAULT"
+
+	containerRunning = "running"
+	containerPaused  = "paused"
+	containerExited  = "exited"
+	// clustersDeleted is logged when kommodity was able to delete its clusters.
+	clustersDeleted = "clusters deleted"
 
 	testBinary  = "hetzner.test"
 	kubectlName = "kubectl"
@@ -124,29 +134,96 @@ func act(name string, args []string) {
 		stubCurl(args)
 	case "uploader":
 		stubUploader(args)
+	case kubectlName:
+		stubKubectl()
 	case testBinary:
+		cluster := map[string]string{"caph-cluster-" + os.Getenv("E2E_RUN_ID") + "-s1": "owned"}
 		for _, kind := range []string{"networks", "placement_groups", "load_balancers", serversKind} {
-			add(kind, "a-"+kind, map[string]string{"caph-cluster-" + os.Getenv("E2E_RUN_ID") + "-a": "owned"})
+			add(kind, "a-"+kind, cluster)
+		}
+
+		for command := range strings.SplitSeq(os.Getenv(faultEnv), ",") {
+			if command != "" {
+				stubDocker(strings.Fields(strings.ReplaceAll(command, "RUN", os.Getenv("E2E_KOMMODITY_CONTAINER"))))
+			}
 		}
 	}
 }
 
-//nolint:gosec // the path is the test's own directory
+// stubDocker keeps the state of each container in a file, and fails like docker when a command does not fit it.
 func stubDocker(args []string) {
-	containers := filepath.Join(os.Getenv(stateDirEnv), "kommodity-runs")
+	name := args[len(args)-1]
+
+	index := slices.Index(args, "--name")
+	if index >= 0 {
+		name = args[index+1]
+	}
+
+	state := containerState(name)
+
+	step, changes := map[string]struct {
+		from []string
+		to   string
+	}{
+		"run":     {[]string{""}, containerRunning},
+		"create":  {[]string{""}, containerExited},
+		"start":   {[]string{containerRunning, containerExited}, containerRunning},
+		"kill":    {[]string{containerRunning}, containerExited},
+		"stop":    {[]string{containerRunning}, containerExited},
+		"pause":   {[]string{containerRunning}, containerPaused},
+		"unpause": {[]string{containerPaused}, containerRunning},
+	}[args[0]]
+	if changes {
+		dockerNeeds(slices.Contains(step.from, state))
+		_ = os.WriteFile(containerFile(name), []byte(step.to), 0o600)
+
+		return
+	}
 
 	switch args[0] {
-	case "run":
-		_ = os.WriteFile(containers, nil, 0o600)
-	case "rm":
-		_ = os.Remove(containers)
 	case "container":
-		_, err := os.Stat(containers)
-		if err != nil {
-			os.Exit(1)
-		}
+		dockerNeeds(state != "")
 	case "logs":
 		_, _ = fmt.Fprintln(os.Stdout, "kommodity log "+os.Getenv("STUB_LOG"))
+	case "rm":
+		for _, argument := range args[1:] {
+			_ = os.Remove(containerFile(argument))
+		}
+	}
+}
+
+func dockerNeeds(condition bool) {
+	if !condition {
+		os.Exit(1)
+	}
+}
+
+func containerFile(name string) string {
+	return filepath.Join(os.Getenv(stateDirEnv), "container-"+name)
+}
+
+func containerState(name string) string {
+	state, err := os.ReadFile(containerFile(name))
+	if err != nil {
+		return ""
+	}
+
+	return string(state)
+}
+
+// stubKubectl deletes the clusters if kommodity can work: it and its database run, and no second one is left.
+func stubKubectl() {
+	states := map[string]string{}
+
+	files, _ := filepath.Glob(containerFile("*"))
+	for _, file := range files {
+		name := strings.TrimPrefix(filepath.Base(file), "container-")
+		_, suffix, _ := strings.Cut(strings.TrimPrefix(name, "kommodity-e2e-"), "-")
+		states[suffix] = containerState(name)
+	}
+
+	if maps.Equal(states, map[string]string{"": containerRunning, "postgres": containerRunning}) {
+		appendLine("calls", clustersDeleted)
 	}
 }
 
@@ -322,7 +399,11 @@ func (h *harness) assertCleanedUp(t *testing.T) {
 	t.Helper()
 
 	assert.Empty(t, h.api.Names())
-	assert.NoFileExists(t, filepath.Join(h.state, "kommodity-runs"))
+
+	containers, err := filepath.Glob(filepath.Join(h.state, "container-*"))
+	require.NoError(t, err)
+	assert.Empty(t, containers)
+
 	assert.Contains(t, h.calls(t), "uploader cleanup")
 }
 
@@ -610,4 +691,100 @@ func TestRunStopsWhenServerTypeIsSoldOut(t *testing.T) {
 	assert.NotZero(t, code)
 	assert.Contains(t, output, "sold out")
 	assert.Empty(t, test.calls(t))
+}
+
+func TestSmokeUpgradesOneSmallCluster(t *testing.T) {
+	t.Parallel()
+
+	test := newHarness(t, "PROFILE=full")
+
+	code, output := test.run(t, "smoke")
+
+	require.Zero(t, code, output)
+	assert.Contains(t, output, "smoke test")
+	assert.Contains(t, output, "2 x cpx22, 1 load balancer")
+	test.assertCleanedUp(t)
+
+	calls := test.calls(t)
+	assert.Contains(t, calls, "-test.run ^TestHetznerSmoke$")
+	assert.Contains(t, calls, clustersDeleted)
+	assert.NotContains(t, calls, "docker create")
+}
+
+func TestSoakPrintsCostAndSeedFirst(t *testing.T) {
+	t.Parallel()
+
+	test := newHarness(t, "SOAK_SEED=42", "SOAK_MINUTES=90")
+
+	code, output := test.run(t, "soak")
+
+	require.Zero(t, code, output)
+	assert.Contains(t, output, "soak cluster 2")
+	assert.Less(t, strings.Index(output, "Total about"), strings.Index(output, "SOAK_SEED=42"))
+	test.assertCleanedUp(t)
+
+	calls := test.calls(t)
+	assert.Equal(t, 1, strings.Count(calls, "uploader upload"))
+	assert.Contains(t, calls, "-test.run ^TestHetznerSoak$ -test.timeout 330m")
+	assert.Contains(t, calls, clustersDeleted)
+}
+
+func TestSoakRefusesBadSettings(t *testing.T) {
+	t.Parallel()
+
+	for _, setting := range []string{"SOAK_SEED=abc", "SOAK_MINUTES=0", "SOAK_MINUTES=2h", "PROFILE=huge"} {
+		test := newHarness(t, setting)
+
+		code, output := test.run(t, "soak")
+
+		assert.NotZero(t, code, setting)
+		assert.Contains(t, output, "must be", setting)
+		assert.Empty(t, test.calls(t), setting)
+	}
+}
+
+// TestSoakCleansUpInTheMiddleOfAFault ends the soak while something is broken. kommodity has to be able to delete the
+// clusters itself afterwards, and nothing may be left.
+func TestSoakCleansUpInTheMiddleOfAFault(t *testing.T) {
+	t.Parallel()
+
+	for name, fault := range map[string]string{
+		"postgres is paused":            "pause RUN-postgres",
+		"postgres is paused, no server": "pause RUN-postgres,kill RUN",
+		"kommodity is stopped":          "stop RUN",
+		"second kommodity runs":         "start RUN-second",
+		"only the second one runs":      "start RUN-second,kill RUN",
+	} {
+		for _, interrupted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, interrupted %t", name, interrupted), func(t *testing.T) {
+				t.Parallel()
+
+				how := failEnv
+				if interrupted {
+					how = hangEnv
+				}
+
+				test := newHarness(t, faultEnv+"="+fault, how+"="+testBinary)
+
+				var output bytes.Buffer
+
+				command := test.command(t, &output, "soak")
+				require.NoError(t, command.Start())
+
+				if interrupted {
+					require.Eventually(t, func() bool {
+						return strings.Contains(test.calls(t), "hanging")
+					}, waitTimeout, pollEvery)
+					require.NoError(t, command.Process.Signal(syscall.SIGINT))
+				}
+
+				_ = command.Wait()
+
+				assert.NotZero(t, command.ProcessState.ExitCode())
+				assert.Contains(t, test.calls(t), clustersDeleted)
+				test.assertCleanedUp(t)
+				test.assertTokenIsSecret(t, output.String())
+			})
+		}
+	}
 }

@@ -154,6 +154,14 @@ run-hetzner-integration-test: ## Runs Hetzner integration tests (requires make b
 run-hetzner-upgrade-test: ## Upgrades clusters in place on Hetzner, costs money (requires make build-image and HCLOUD_TOKEN or HCLOUD_CONTEXT of an empty project)
 	./scripts/hetzner-upgrade-e2e.sh run
 
+.PHONY: run-hetzner-smoke-test
+run-hetzner-smoke-test: ## Upgrades one small cluster on Hetzner in under 20 minutes, costs money (same requirements)
+	./scripts/hetzner-upgrade-e2e.sh smoke
+
+.PHONY: run-hetzner-soak-test
+run-hetzner-soak-test: ## Random upgrades and faults on Hetzner for SOAK_MINUTES, costs money (same requirements)
+	./scripts/hetzner-upgrade-e2e.sh soak
+
 .PHONY: run-hetzner-manual-check
 run-hetzner-manual-check: ## Upgrades plain Talos nodes on Hetzner with talosctl, costs money (requires HCLOUD_TOKEN or HCLOUD_CONTEXT of an empty project)
 	./scripts/hetzner-upgrade-e2e.sh manual

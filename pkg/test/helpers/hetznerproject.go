@@ -31,39 +31,40 @@ const (
 	hetznerSnapshotGB          = 1.0
 	hetznerHoursPerMonth       = 730.0
 	hetznerMinutesPerHour      = 60.0
-	hetznerUploadMinutes       = 6
-	hetznerUpgradeSnapshots    = 2 // the Talos version before and after the upgrade
-	hetznerClusterSetupMinutes = 20
+	hetznerUploadMinutes       = 2
+	hetznerUpgradeSnapshots    = 2  // the Talos version before and after the upgrade
+	hetznerClusterSetupMinutes = 10 // creating and deleting it
+	// hetznerSoakClusterMinutes is how long the soak finds upgrades for one cluster.
+	hetznerSoakClusterMinutes = 60
 )
 
 // HetznerRun identifies the resources of one test run. Its clusters are named <ID>-<suffix>.
 type HetznerRun struct {
-	ID       string
-	Clusters []string
+	ID string
 }
 
 // NewHetznerRun returns the run with this ID.
 func NewHetznerRun(runID string) HetznerRun {
-	run := HetznerRun{ID: runID}
+	return HetznerRun{ID: runID}
+}
 
-	for _, suffix := range []string{"a", "b", "c"} {
-		run.Clusters = append(run.Clusters, runID+"-"+suffix)
+// clustersOf returns the clusters of the run that labels name.
+func (r HetznerRun) clustersOf(labels map[string]string) []string {
+	var clusters []string
+
+	for label := range labels {
+		cluster, found := strings.CutPrefix(label, hetznerClusterLabelPrefix)
+		if found && strings.HasPrefix(cluster, r.ID+"-") {
+			clusters = append(clusters, cluster)
+		}
 	}
 
-	return run
+	return clusters
 }
 
 // owns reports whether a resource with these labels belongs to the run.
 func (r HetznerRun) owns(labels map[string]string) bool {
-	if labels[HetznerRunLabel] == r.ID {
-		return true
-	}
-
-	return slices.ContainsFunc(r.Clusters, func(cluster string) bool {
-		_, owned := labels[hetznerClusterLabelPrefix+cluster]
-
-		return owned
-	})
+	return labels[HetznerRunLabel] == r.ID || len(r.clustersOf(labels)) > 0
 }
 
 // hetznerResource is one resource in the project.
@@ -159,7 +160,14 @@ func sweepHetznerRun(
 				return true, nil
 			}
 
-			for _, cluster := range run.Clusters {
+			var clusters []string
+			for _, resource := range left {
+				clusters = append(clusters, run.clustersOf(resource.labels)...)
+			}
+
+			slices.Sort(clusters)
+
+			for _, cluster := range slices.Compact(clusters) {
 				cleanupHetznerClusterResources(pollCtx, client, cluster)
 			}
 
@@ -333,10 +341,10 @@ type HetznerPlan struct {
 	Phases     []HetznerPhase
 }
 
-// hetznerStepMinutes are guesses until the matrix has run once.
+// hetznerStepMinutes are what the rows took with 3 control plane nodes and 2 workers, rounded up.
 func hetznerStepMinutes(step string) int {
 	minutes := map[string]int{
-		"1": 0, "2": 10, "3": 30, "4": 20, "5": 45, "6": 10, "7": 15, "8": 60, "18": 25, //nolint:mnd // see above
+		"1": 0, "2": 4, "3": 11, "4": 5, "5": 12, "6": 2, "7": 9, "8": 28, "18": 10, //nolint:mnd // see above
 	}
 
 	return minutes[step]
@@ -391,6 +399,39 @@ func NewHetznerManualPlan(config HetznerPlanConfig) HetznerPlan {
 		Location:   config.Location,
 		Snapshots:  1,
 		Phases:     []HetznerPhase{{Name: "manual check", Servers: 3, Minutes: 40}}, //nolint:mnd // see above
+	}
+}
+
+// NewHetznerSoakPlan returns the plan of a soak: one cluster after another. An upgrade that has started is finished, so
+// the last one can take longer.
+func NewHetznerSoakPlan(minutes int, config HetznerPlanConfig) HetznerPlan {
+	plan := HetznerPlan{ServerType: config.ServerType, Location: config.Location, Snapshots: 1}
+
+	for number := 1; minutes > 0; number++ {
+		plan.Phases = append(plan.Phases, HetznerPhase{
+			Name:          fmt.Sprintf("soak cluster %d", number),
+			Servers:       config.ControlPlanes + config.Workers,
+			LoadBalancers: 1,
+			Minutes:       hetznerClusterSetupMinutes + min(minutes, hetznerSoakClusterMinutes),
+		})
+
+		minutes -= hetznerSoakClusterMinutes
+	}
+
+	return plan
+}
+
+// NewHetznerSmokePlan returns the plan of the smoke test: rows 2 and 5 on one cluster.
+func NewHetznerSmokePlan(config HetznerPlanConfig) HetznerPlan {
+	return HetznerPlan{
+		ServerType: config.ServerType,
+		Location:   config.Location,
+		Snapshots:  hetznerUpgradeSnapshots,
+		Phases: []HetznerPhase{{
+			Name: "smoke test", Servers: config.ControlPlanes + config.Workers, LoadBalancers: 1,
+			// The two rows restart fewer nodes than with the full profile.
+			Minutes: 15, //nolint:mnd // see above
+		}},
 	}
 }
 
