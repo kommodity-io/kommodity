@@ -583,7 +583,10 @@ func (i *invariants) checkVersions(action nodeAction) {
 		return
 	}
 
-	if !supportsKubernetes(running.Talos, running.Kubernetes) {
+	optedIn := i.world.plan.InPlace.of(node.controlPlane)
+
+	// A replaced machine gets what the user asked for, as before.
+	if optedIn && !supportsKubernetes(running.Talos, running.Kubernetes) {
 		i.world.failf(ruleUnsupported, "%s runs Talos %s with kubelet %s", node.server, running.Talos, running.Kubernetes)
 	}
 
@@ -591,7 +594,7 @@ func (i *invariants) checkVersions(action nodeAction) {
 	fresh := node.boots == 1 && action.what == actionKubelet && !i.joined(node)
 	node.mutex.Unlock()
 
-	if fresh || action.what != actionKubelet || !i.world.plan.InPlace.of(node.controlPlane) {
+	if fresh || action.what != actionKubelet || !optedIn {
 		return
 	}
 
