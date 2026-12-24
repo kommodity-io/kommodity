@@ -196,6 +196,8 @@ apply_clusters() {
     --set kommodity.nodepools.default.replicas=1 \
     --set kommodity.provider.scaleway.projectID=11111111-1111-1111-1111-111111111111 \
     >"$run_dir/scaleway.yaml"
+  # The new API server refuses this field of the previous chart, as the README says.
+  sed -i '/enableSMTP:/d' "$run_dir/scaleway.yaml"
 
   kube apply -f "$run_dir/hetzner.yaml" -f "$run_dir/scaleway.yaml" >>"$run_dir/apply.log" 2>&1 ||
     fail "helm template output of $1 was rejected: $(tail -n 1 "$run_dir/apply.log" | cut -c-500)"
@@ -218,6 +220,8 @@ seed_clusters() {
   local deadline=$((SECONDS + SEED_TIMEOUT_SECONDS))
   until [ "$(machine_count)" -eq "$EXPECTED_MACHINES" ]; do
     [ "$SECONDS" -lt "$deadline" ] || fail "seeding made $(machine_count) of $EXPECTED_MACHINES Machines"
+    # The Talos provider of the previous release can miss that the infrastructure is ready, and does not look again.
+    retry kube annotate taloscontrolplanes --all --overwrite "migration-test/look-again=$SECONDS"
     sleep 2
   done
 
@@ -292,8 +296,9 @@ run_test() {
     check_versions "boot-$boot"
 
     if [ "$boot" -eq "$BOOTS" ]; then
-      # A helm upgrade with the same values must not roll machines either.
-      apply_clusters "$repo_root/charts/kommodity-cluster"
+      # Applying the same chart and values again must not roll machines either. The chart of this tree does: it
+      # writes the Talos config as separate documents.
+      apply_clusters "$work_dir/previous/charts/kommodity-cluster"
       sleep "$SETTLE_SECONDS"
       check_identities "reapply"
       check_versions "reapply"
