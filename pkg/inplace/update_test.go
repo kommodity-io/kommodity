@@ -158,6 +158,39 @@ func TestUpdateMachineChecksTheOrderAgainBeforeItStarts(t *testing.T) {
 	assert.Equal(t, 1, started.node.applied)
 }
 
+// TestOrderIsCheckedWithoutTheCache changes the control plane a moment before a worker would start, so that the cache
+// still shows it as done.
+func TestOrderIsCheckedWithoutTheCache(t *testing.T) {
+	t.Parallel()
+
+	images := pushImages(t)
+
+	for name, change := range map[string]func(now *setup){
+		"the control plane has a new target": func(now *setup) { now.controlPlane.Generation++ },
+		"a machine is being updated": func(now *setup) {
+			now.leader.Annotations = map[string]string{inProgress: ""}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			now := newSetup(images)
+			change(now)
+			_, api := now.build(t)
+
+			cached := newSetup(images)
+			cached.api = api
+
+			client, _ := cached.build(t)
+
+			answer, err := cached.askPool(t, client)
+			require.NoError(t, err)
+			assert.Positive(t, answer.retryAfter)
+			assert.Contains(t, answer.message, "waiting for the control plane")
+		})
+	}
+}
+
 func TestUpdateMachineRefusesOtherProviders(t *testing.T) {
 	t.Parallel()
 

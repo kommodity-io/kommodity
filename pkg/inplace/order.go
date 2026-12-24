@@ -18,6 +18,8 @@ import (
 // Objects of one release are written one after the other, usually the MachineDeployment first. So a worker target
 // that is newer than the target of the control plane is a wait and not a refusal: the control plane may get its new
 // target within the second, and Cluster API would keep a refusal for 5 minutes.
+//
+// All of it is read without the cache: a change of the control plane may be a moment old.
 func (c *Client) checkOrder(ctx context.Context, clusterKey types.NamespacedName, wanted Versions) error {
 	controlPlane, err := c.controlPlaneOf(ctx, clusterKey)
 	if err != nil {
@@ -39,7 +41,7 @@ func (c *Client) checkOrder(ctx context.Context, clusterKey types.NamespacedName
 
 	machines := &clusterv1.MachineList{}
 
-	err = c.client.List(ctx, machines, ctrlclient.InNamespace(clusterKey.Namespace), ctrlclient.MatchingLabels{
+	err = c.apiReader.List(ctx, machines, ctrlclient.InNamespace(clusterKey.Namespace), ctrlclient.MatchingLabels{
 		clusterv1.ClusterNameLabel:         clusterKey.Name,
 		clusterv1.MachineControlPlaneLabel: "",
 	})
@@ -68,7 +70,7 @@ func (c *Client) controlPlaneOf(
 ) (*controlplanev1.TalosControlPlane, error) {
 	cluster := &clusterv1.Cluster{}
 
-	err := c.client.Get(ctx, clusterKey, cluster)
+	err := c.apiReader.Get(ctx, clusterKey, cluster)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read cluster %s: %w", clusterKey, err)
 	}
@@ -83,7 +85,7 @@ func (c *Client) controlPlaneOf(
 	controlPlane := &controlplanev1.TalosControlPlane{}
 	key := types.NamespacedName{Namespace: clusterKey.Namespace, Name: reference.Name}
 
-	err = c.client.Get(ctx, key, controlPlane)
+	err = c.apiReader.Get(ctx, key, controlPlane)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read control plane %s: %w", key, err)
 	}

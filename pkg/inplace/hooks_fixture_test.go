@@ -117,6 +117,9 @@ type setup struct {
 	schematic    inplace.RunningSchematic
 	schematicErr error
 	node         *fakeNode
+
+	// api is what is read without the cache, the same as from the cache when it is nil.
+	api ctrlclient.Reader
 }
 
 func controllerRef(kind string, name string) []metav1.OwnerReference {
@@ -258,9 +261,13 @@ func (s *setup) build(t *testing.T) (*inplace.Client, ctrlclient.Client) {
 		WithObjects(s.cluster, s.controlPlane, s.deployment, s.oldSet, s.newSet, s.leader, s.worker).
 		WithStatusSubresource(s.deployment).Build()
 
+	if s.api == nil {
+		s.api = client
+	}
+
 	return inplace.NewClient(inplace.Options{
 		Client:    client,
-		APIReader: client,
+		APIReader: s.api,
 		Inspector: s.images.inspector,
 		SchematicReader: func(context.Context, types.NamespacedName, []string) (inplace.RunningSchematic, error) {
 			return s.schematic, s.schematicErr
