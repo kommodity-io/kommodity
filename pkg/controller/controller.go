@@ -31,6 +31,9 @@ import (
 const (
 	// MaxConcurrentReconciles is the maximum number of concurrent reconciles for controllers.
 	MaxConcurrentReconciles = 10
+
+	// leaderElectionID is the name of the lease that the processes elect a leader by.
+	leaderElectionID = "kommodity-controller-manager"
 )
 
 // AggregatedControllerManagerDeps bundles the dependencies for NewAggregatedControllerManager.
@@ -92,6 +95,12 @@ func NewAggregatedControllerManager(ctx context.Context,
 				},
 			},
 			WebhookServer: webhookServer,
+			// Two processes overlap while a new version is rolled out. Both would start updates and create machines on
+			// caches that lag behind the other one. Webhooks are served by every process.
+			LeaderElection:                true,
+			LeaderElectionID:              leaderElectionID,
+			LeaderElectionNamespace:       config.KommodityNamespace,
+			LeaderElectionReleaseOnCancel: true,
 		})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create controller manager: %w", err)

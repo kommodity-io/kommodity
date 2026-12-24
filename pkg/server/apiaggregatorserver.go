@@ -320,14 +320,11 @@ func startControllerManagersHook(cfg *config.KommodityConfig,
 		}
 
 		go func() {
-			runCtx, cancel := context.WithCancelCause(ctx)
-			defer cancel(nil)
-
-			err = ctlMgr.Start(runCtx)
+			err := ctlMgr.Start(ctx)
 			if err != nil {
-				errorMsg := "failed to start controller manager:"
-				logger.Error(errorMsg, zap.Error(err))
-				cancel(fmt.Errorf("%s %w", errorMsg, err))
+				// A process that lost the leader election must not go on as an API server without controllers, and
+				// its reconcilers must not run on beside those of the new leader.
+				logger.Fatal("controller manager stopped", zap.Error(err))
 			}
 		}()
 

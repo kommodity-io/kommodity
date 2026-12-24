@@ -13,6 +13,7 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/storage/configmaps"
 	"github.com/kommodity-io/kommodity/pkg/storage/endpoints"
 	"github.com/kommodity-io/kommodity/pkg/storage/events"
+	"github.com/kommodity-io/kommodity/pkg/storage/leases"
 	"github.com/kommodity-io/kommodity/pkg/storage/namespaces"
 	"github.com/kommodity-io/kommodity/pkg/storage/rbac"
 	"github.com/kommodity-io/kommodity/pkg/storage/secrets"
@@ -23,6 +24,7 @@ import (
 	"go.uber.org/zap"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	authorizationapiv1 "k8s.io/api/authorization/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -139,6 +141,16 @@ func New(ctx context.Context, cfg *config.KommodityConfig) (*aggregatorapiserver
 	err = genericServer.InstallAPIGroup(admissionRegistrationAPI)
 	if err != nil {
 		return nil, fmt.Errorf("failed to install admissionregistration API group into the generic API server: %w", err)
+	}
+
+	coordinationAPI, err := setupCoordinationAPIGroupInfo(cfg, scheme, codecs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to setup coordination API group info: %w", err)
+	}
+
+	err = genericServer.InstallAPIGroup(coordinationAPI)
+	if err != nil {
+		return nil, fmt.Errorf("failed to install coordination API group into the generic API server: %w", err)
 	}
 
 	logger.Info("Creating new API aggregator server")
@@ -360,6 +372,35 @@ func setupAdmissionRegistrationAPIGroupInfo(cfg *config.KommodityConfig,
 	apiGroupInfo.VersionedResourcesStorageMap["v1"] = map[string]rest.Storage{
 		"mutatingwebhookconfigurations":   mutatingWebhookConfigStorage,
 		"validatingwebhookconfigurations": validatingWebhookConfigStorage,
+	}
+
+	return &apiGroupInfo, nil
+}
+
+// setupCoordinationAPIGroupInfo serves the leases by which the replicas of kommodity elect a leader.
+func setupCoordinationAPIGroupInfo(cfg *config.KommodityConfig,
+	scheme *runtime.Scheme,
+	codecs serializer.CodecFactory) (*genericapiserver.APIGroupInfo, error) {
+	apiGroupInfo := genericapiserver.NewDefaultAPIGroupInfo(
+		coordinationv1.GroupName,
+		scheme,
+		runtime.NewParameterCodec(scheme),
+		codecs,
+	)
+	noConv := serializer.WithoutConversionCodecFactory{CodecFactory: codecs}
+
+	kineStorageConfig, err := kine.NewKineStorageConfig(cfg, noConv.LegacyCodec(coordinationv1.SchemeGroupVersion))
+	if err != nil {
+		return nil, fmt.Errorf("unable to create Kine legacy storage config: %w", err)
+	}
+
+	leasesStorage, err := leases.NewLeasesREST(*kineStorageConfig, *scheme)
+	if err != nil {
+		return nil, fmt.Errorf("unable to create REST storage service for coordination v1 leases: %w", err)
+	}
+
+	apiGroupInfo.VersionedResourcesStorageMap["v1"] = map[string]rest.Storage{
+		"leases": leasesStorage,
 	}
 
 	return &apiGroupInfo, nil

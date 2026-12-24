@@ -8,8 +8,10 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/inplace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -475,6 +477,39 @@ func TestContractRestart(t *testing.T) {
 
 	for name, count := range cluster.events(eventInstall) {
 		assert.LessOrEqual(t, count, 2, "installs of %s", name)
+	}
+}
+
+// TestContractLostElection gives the lease to another process. Two processes that reconcile side by side take down two
+// control plane nodes at once, so the one without the lease has to end.
+//
+//nolint:paralleltest // One kommodity per network namespace.
+func TestContractLostElection(t *testing.T) {
+	server := startKommodity(t, true)
+	lease := &coordinationv1.Lease{}
+	key := ctrlclient.ObjectKey{Namespace: "kommodity-system", Name: "kommodity-controller-manager"}
+
+	server.eventually(t, func() error {
+		err := server.client.Get(t.Context(), key, lease)
+		if err != nil {
+			return err
+		}
+
+		lease.Spec.HolderIdentity = ptr.To("another process")
+		lease.Spec.RenewTime = ptr.To(metav1.NowMicro())
+
+		return server.client.Update(t.Context(), lease)
+	})
+	require.Equal(t, "another process", ptr.Deref(lease.Spec.HolderIdentity, ""))
+
+	ended := make(chan error, 1)
+
+	go func() { ended <- server.process.Wait() }()
+
+	select {
+	case <-ended:
+	case <-time.After(time.Minute):
+		require.Fail(t, "kommodity runs on without the lease")
 	}
 }
 
