@@ -63,11 +63,11 @@ tests:
           path: metadata.annotations["helm.sh/resource-policy"]
           value: keep
 
-  - it: should keep every DockerMachineTemplate for Docker
+  - it: should keep every DevMachineTemplate for Docker
     template: templates/provider/docker/machinetemplate.yaml
     asserts:
       - isKind:
-          of: DockerMachineTemplate
+          of: DevMachineTemplate
       - equal:
           path: metadata.annotations["helm.sh/resource-policy"]
           value: keep

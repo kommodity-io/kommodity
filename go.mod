@@ -66,13 +66,11 @@ require (
 	golang.org/x/time v0.16.0
 	google.golang.org/grpc v1.86.0
 	gopkg.in/go-jose/go-jose.v2 v2.6.3
-	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.4
 	k8s.io/apimachinery v0.37.4
 	k8s.io/apiserver v0.37.4
 	k8s.io/client-go v0.37.4
-	k8s.io/component-base v0.37.4
 	k8s.io/controller-manager v0.37.4
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/kube-aggregator v0.37.4
@@ -520,10 +518,12 @@ require (
 	gopkg.in/ini.v1 v1.67.3 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
 	k8s.io/cli-runtime v0.37.4 // indirect
 	k8s.io/cloud-provider v0.37.4 // indirect
 	k8s.io/cluster-bootstrap v0.37.3 // indirect
+	k8s.io/component-base v0.37.4 // indirect
 	k8s.io/component-helpers v0.37.4 // indirect
 	k8s.io/endpointslice v0.0.0 // indirect
 	k8s.io/kms v0.37.4 // indirect

@@ -179,19 +179,17 @@ Compute sha256sum of parameters givens to the TalosConfigTemplate.
 Any values that should trigger a new Talos config template when changed should be added to the hash computation.
 */}}
 {{- define "kommodity-cluster.talosConfigHash" -}}
-{{- $hasPoolPatches := and .poolValues.strategicPatches (gt (len .poolValues.strategicPatches) 0) }}
-{{- $hasGlobalPatches := and .allValues.kommodity.global.strategicPatches (gt (len .allValues.kommodity.global.strategicPatches) 0) }}
 {{- $data := dict -}}
-{{- $patches := dict -}}
-{{- if $hasGlobalPatches }}
-	{{- $patches = mustMergeOverwrite $patches (deepCopy .allValues.kommodity.global.strategicPatches) -}}
-{{- end }}
-{{- if $hasPoolPatches }}
-	{{- $patches = mustMergeOverwrite $patches (deepCopy .poolValues.strategicPatches) -}}
-{{- end }}
-{{- if gt (len $patches) 0 }}
-	{{- $_ := set $data "strategicPatches" $patches -}}
-{{- end }}
+{{- /* Hashed separately: one dict would drop per-name map entries the renderer
+     retains, so changes would not roll the workers. */ -}}
+{{- if and .allValues.kommodity.global.machineConfig (gt (len .allValues.kommodity.global.machineConfig) 0) -}}
+{{- $_ := set $data "globalMachineConfig" (deepCopy .allValues.kommodity.global.machineConfig) -}}
+{{- end -}}
+{{- if and .poolValues.machineConfig (gt (len .poolValues.machineConfig) 0) -}}
+{{- $_ := set $data "poolMachineConfig" (deepCopy .poolValues.machineConfig) -}}
+{{- end -}}
+{{- /* logLevel feeds LOG_LEVEL into every worker EnvironmentConfig */ -}}
+{{- $_ := set $data "logLevel" (default "" (index (index .allValues "kommodity") "logLevel")) -}}
 {{- $talosVersion := default .allValues.talos.version (dig "talos" "version" "" .poolValues) -}}
 {{- $_ := set $data "talosVersion" $talosVersion -}}
 
@@ -296,63 +294,157 @@ are immutable and access modes are baked into each DataVolume. */ -}}
 {{- end -}}
 
 {{/*
-Build a merged strategic patch from all configuration sources.
-Returns a YAML block scalar list item (- |\n  <yaml>) representing a single MachineConfig strategic patch.
-Returns empty string if there are no patches to apply.
-User patches from nodepools override global patches for same keys via deep merge.
-Note: /cluster/inlineManifests are handled separately in controlplane.yaml
-to preserve YAML block scalar formatting for multi-line contents.
+kommodity-cluster.hetznerResolverNameservers — Hetzner built-in ResolverConfig
+skip logic, shared by controlplane and worker templates. Returns the network
+nameservers on Hetzner when no user-supplied ResolverConfig exists (Talos
+rejects two ResolverConfig documents in one config), else an empty list.
 */}}
-{{- define "kommodity-cluster.mergedStrategicPatch" -}}
-{{- $result := dict -}}
-{{- /* Add labels */ -}}
-{{- if and .labels (gt (len .labels) 0) -}}
-{{- $_ := mustMergeOverwrite $result (dict "machine" (dict "nodeLabels" (deepCopy .labels))) -}}
-{{- end -}}
-{{- /* Add annotations */ -}}
-{{- if and .annotations (gt (len .annotations) 0) -}}
-{{- $_ := mustMergeOverwrite $result (dict "machine" (dict "nodeAnnotations" (deepCopy .annotations))) -}}
-{{- end -}}
-{{- /* Add taints */ -}}
-{{- if and .taints (gt (len .taints) 0) -}}
-{{- $taintStrings := list -}}
-{{- range $key, $value := .taints -}}
-{{- $taintStrings = append $taintStrings (printf "%s=%s" $key $value) -}}
-{{- end -}}
-{{- $_ := mustMergeOverwrite $result (dict "machine" (dict "kubelet" (dict "extraArgs" (dict "register-with-taints" (join "," $taintStrings))))) -}}
-{{- $_ := mustMergeOverwrite $result (dict "machine" (dict "nodeTaints" (deepCopy .taints))) -}}
-{{- end -}}
-{{- /* Add OIDC apiServer extraArgs */ -}}
-{{- if and .oidc .oidc.enabled -}}
-{{- $oidcExtraArgs := include "kommodity.talos.oidc.extraArgs" (dict "oidc" .oidc) | fromJson -}}
-{{- $_ := mustMergeOverwrite $result (dict "cluster" (dict "apiServer" (dict "extraArgs" $oidcExtraArgs))) -}}
+{{- define "kommodity-cluster.hetznerResolverNameservers" -}}
+{{- $globalPatches := default (dict) (dig "global" "machineConfig" (dict) .allValues.kommodity) -}}
+{{- $poolPatches := default (dict) (dig "machineConfig" (dict) .poolValues) -}}
+{{- $userResolverConfig := or (dig "ResolverConfig" false $globalPatches) (dig "ResolverConfig" false $poolPatches) -}}
+{{- ternary (dig "nameservers" (list) .allValues.kommodity.network) (list) (and (eq .allValues.kommodity.provider.name "Hetzner") (not $userResolverConfig)) | toJson -}}
 {{- end -}}
 
-{{- /* Add global Kommodity environment variables */ -}}
-{{- if .logLevel -}}
-{{- $globalEnv := include "kommodity.talos.globalEnv" (dict "logLevel" .logLevel) | fromJson -}}
-{{- $_ := mustMergeOverwrite $result (dict "machine" (dict "env" $globalEnv)) -}}
-{{- end -}}
-{{- /* Disable CNI (controlplane only) */ -}}
-{{- if .disableCNI -}}
-{{- $_ := mustMergeOverwrite $result (include "kommodity.talos.cni.disable" . | fromJson) -}}
-{{- end -}}
-{{- /* Disable proxy (controlplane only) */ -}}
-{{- if .disableProxy -}}
-{{- $_ := mustMergeOverwrite $result (include "kommodity.talos.proxy.disable" . | fromJson) -}}
-{{- end -}}
-{{- /* Merge global user patch (single MachineConfig dict) */ -}}
-{{- if and .globalPatches (gt (len .globalPatches) 0) -}}
-{{- $_ := mustMergeOverwrite $result (deepCopy .globalPatches) -}}
-{{- end -}}
-{{- /* Merge nodepool/controlplane user patch on top of global (wins on conflicts) */ -}}
-{{- if and .nodepoolPatches (gt (len .nodepoolPatches) 0) -}}
-{{- $_ := mustMergeOverwrite $result (deepCopy .nodepoolPatches) -}}
-{{- end -}}
-{{- /* Output as YAML block scalar if non-empty */ -}}
-{{- if gt (len (keys $result)) 0 -}}
+{{/*
+kommodity-cluster.docListItem — render one machine-config document as a
+strategicPatches "- |" list item.
+*/}}
+{{- define "kommodity-cluster.docListItem" -}}
 - |
-{{ $result | toYaml | indent 2 }}
+{{ printf "%s\n" (.doc | toYaml | indent 2) }}
+{{- end -}}
+
+{{/*
+Build merged machine config for strategicPatches (Talos v1.14 multi-doc kinds);
+one "- |" list item per YAML document, empty string if nothing to emit.
+Keys dispatch by value shape: map = one document (envelope injected, scopes
+deep-merge), list = one document per item verbatim (nodepool list replaces
+the global list), machine/cluster = deep-merged v1alpha1 patch, else fail.
+Seeded built-ins accept maps only and user keys emit on workers too; Talos
+validates at apply time. extraDocuments YAML is split on --- and appended verbatim.
+*/}}
+{{- define "kommodity-cluster.mergedMachineConfig" -}}
+{{- /* Seeded built-in documents; emission rule at the seededDocs loop below. */ -}}
+{{- $envConfig := dict -}}
+{{- if .logLevel -}}{{- $_ := set $envConfig "variables" (dict "LOG_LEVEL" .logLevel) -}}{{- end -}}
+{{- $flannelConfig := dict -}}
+{{- if .disableCNI -}}
+{{- $_ := set $flannelConfig "$patch" "delete" -}}
+{{- end -}}
+{{- $proxyConfig := dict -}}
+{{- if .disableProxy -}}
+{{- $_ := set $proxyConfig "enabled" false -}}
+{{- end -}}
+{{- $nodeConfig := dict -}}
+{{- if and .labels (gt (len .labels) 0) -}}
+{{- $_ := mustMergeOverwrite $nodeConfig (dict "labels" (deepCopy .labels)) -}}
+{{- end -}}
+{{- if and .annotations (gt (len .annotations) 0) -}}
+{{- $_ := mustMergeOverwrite $nodeConfig (dict "annotations" (deepCopy .annotations)) -}}
+{{- end -}}
+{{- if and .taints (gt (len .taints) 0) -}}
+{{- $_ := mustMergeOverwrite $nodeConfig (dict "taints" (deepCopy .taints)) -}}
+{{- end -}}
+{{- $authConfig := dict -}}
+{{- if and .oidc .oidc.enabled -}}
+{{- $_ := mustMergeOverwrite $authConfig (include "kommodity-cluster.oidcAuthenticationConfig" (dict "oidc" .oidc) | fromYaml) -}}
+{{- /* Seed Talos's default anonymous policy: a KubeAuthenticationConfig doc
+     replaces Talos's whole auth config, and without it Kubernetes defaults
+     to anonymous on all paths. User patches override below. */ -}}
+{{- $_ := mustMergeOverwrite $authConfig (dict "configuration" (dict "anonymous" (dict "enabled" true "conditions" (list (dict "path" "/livez") (dict "path" "/readyz") (dict "path" "/healthz"))))) -}}
+{{- end -}}
+{{- $merged := dict -}}
+
+{{- /* Seeded singletons by kind, tracked separately so user-supplied keys
+     can be emitted ungated on workers. */ -}}
+{{- $seededDocs := dict "EnvironmentConfig" $envConfig "KubeFlannelCNIConfig" $flannelConfig "KubeProxyConfig" $proxyConfig "KubeNodeConfig" $nodeConfig "KubeAuthenticationConfig" $authConfig -}}
+{{- /* Keys the user supplied in any machineConfig (global or nodepool) */ -}}
+{{- $userKeys := dict -}}
+{{- /* User docs by kind: maps deep-merge across scopes (nodepool wins),
+     lists replace wholesale (nodepool list wins over the global list). */ -}}
+{{- $userDocs := dict -}}
+{{- $listDocs := dict -}}
+{{- $extraDocs := "" -}}
+{{- /* Fragment keys are fixed: everything else with a map value is a
+     singleton document kind, list value a repeated document kind. */ -}}
+{{- $fragmentKeys := list "machine" "cluster" -}}
+{{- /* Overlay user patches: global first, nodepool last (wins on conflicts) */ -}}
+{{- range $patches := list .globalPatches .nodepoolPatches -}}
+{{- if and $patches (gt (len $patches) 0) -}}
+{{- range $key := keys $patches -}}
+{{- $_ := set $userKeys $key true -}}
+{{- $value := deepCopy (index $patches $key) -}}
+{{- if eq $key "extraDocuments" -}}
+{{- $extraDocs = $value -}}
+{{- else if hasKey $seededDocs $key -}}
+{{- if not (kindIs "map" $value) -}}
+{{- fail (printf "machineConfig.%s must be a map of document fields, got %s" $key (kindOf $value)) -}}
+{{- end -}}
+{{- $_ := mustMergeOverwrite (index $seededDocs $key) $value -}}
+{{- else if has $key $fragmentKeys -}}
+{{- if not (kindIs "map" $value) -}}
+{{- fail (printf "machineConfig.%s must be a map of v1alpha1 fragment fields, got %s" $key (kindOf $value)) -}}
+{{- end -}}
+{{- $_ := mustMergeOverwrite $merged (dict $key $value) -}}
+{{- else if kindIs "map" $value -}}
+{{- if not (hasKey $userDocs $key) -}}
+{{- $_ := set $userDocs $key (dict) -}}
+{{- end -}}
+{{- $_ := mustMergeOverwrite (index $userDocs $key) $value -}}
+{{- else if kindIs "slice" $value -}}
+{{- /* No cross-scope merge, no dedup, no sorting: a nodepool list
+     replaces the global list; item contents are the user's business,
+     Talos validates at apply time. */ -}}
+{{- $_ := set $listDocs $key $value -}}
+{{- else -}}
+{{- fail (printf "machineConfig.%s must be a map (singleton document fields) or a list (one item per document), got %s" $key (kindOf $value)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* Worker-safe seeded kinds (EnvironmentConfig, KubeNodeConfig) emit everywhere;
+     other seeded kinds are control-plane-only. User keys always emit. */ -}}
+{{- $workerSafeSeededKinds := dict "EnvironmentConfig" true "KubeNodeConfig" true -}}
+{{- range $kind := keys $seededDocs | sortAlpha -}}
+{{- $seeded := index $seededDocs $kind -}}
+{{- $isUserKey := hasKey $userKeys $kind -}}
+{{- $emit := or $isUserKey (and (or (hasKey $workerSafeSeededKinds $kind) $.isControlPlane) (gt (len (keys $seeded)) 0)) -}}
+{{- if $emit -}}
+{{- $doc := dict "apiVersion" "v1alpha1" "kind" $kind -}}
+{{- $_ := mustMergeOverwrite $doc (deepCopy $seeded) -}}
+{{ include "kommodity-cluster.docListItem" (dict "doc" $doc) }}
+{{- end -}}
+{{- end -}}
+{{- /* User kinds: maps sorted by kind for deterministic output, one
+     document per kind with the envelope injected (no name). */ -}}
+{{- range $kind := keys $userDocs | sortAlpha -}}
+{{- $doc := dict "apiVersion" "v1alpha1" "kind" $kind -}}
+{{- $_ := mustMergeOverwrite $doc (deepCopy (index $userDocs $kind)) -}}
+{{ include "kommodity-cluster.docListItem" (dict "doc" $doc) }}
+{{- end -}}
+{{- /* List kinds: one document per item in the user's order; envelope injected
+     like map kinds, but an item's own apiVersion/kind fields win. */ -}}
+{{- range $kind := keys $listDocs | sortAlpha -}}
+{{- range $item := index $listDocs $kind -}}
+{{- $doc := dict "apiVersion" "v1alpha1" "kind" $kind -}}
+{{- $_ := mustMergeOverwrite $doc (deepCopy $item) -}}
+{{ include "kommodity-cluster.docListItem" (dict "doc" $doc) }}
+{{- end -}}
+{{- end -}}
+{{- if gt (len (keys $merged)) 0 -}}
+{{ include "kommodity-cluster.docListItem" (dict "doc" $merged) }}
+{{- end -}}
+{{- /* extraDocuments: raw multi-doc YAML split on --- (plus optional comment,
+     CRLF) into per-document patch items; content kept byte-for-byte. */ -}}
+{{- with $extraDocs -}}
+{{- range $doc := (regexSplit `(?:\r?\n|^)---(?:[ \t]+[^\r\n]*)?\r?\n` . -1) -}}
+{{- if (trim $doc) -}}
+- |+
+{{ printf "%s\n" (trimSuffix "\n" $doc | indent 2) }}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -558,7 +650,7 @@ spec.template.spec.desiredTalosVersion (an installer image ref) for a byot pool.
 For BYOT the image is always an installer: the host is adopted in maintenance
 mode and upgraded via LifecycleClient.Upgrade, which runs /bin/installer from
 the ref. talos.imageName carries the full installer ref (e.g.
-ghcr.io/siderolabs/installer:v1.14.2, a factory.talos.dev schematic installer,
+ghcr.io/siderolabs/installer:v1.14.5, a factory.talos.dev schematic installer,
 or a custom-built installer with extensions). The tag is opaque to Talos, so
 any tag works (extensions ship through the installer image, not the machine
 config). Resolved with nodepool precedence — poolValues.talos.imageName
@@ -573,7 +665,7 @@ Returns the installer image ref string.
 {{- define "kommodity-cluster.byotDesiredTalosVersion" -}}
 {{- $imageName := default .allValues.talos.imageName (dig "talos" "imageName" "" .poolValues) -}}
 {{- if not $imageName -}}
-{{- fail "talos.imageName is required for BYOT (set it in values.byot.yaml to the installer image ref, e.g. ghcr.io/siderolabs/installer:v1.14.2)" -}}
+{{- fail "talos.imageName is required for BYOT (set it in values.byot.yaml to the installer image ref, e.g. ghcr.io/siderolabs/installer:v1.14.5)" -}}
 {{- end -}}
 {{- $imageName -}}
 {{- end -}}
