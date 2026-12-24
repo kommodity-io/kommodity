@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/siderolabs/cluster-api-bootstrap-provider-talos/pkg/inplace"
+	controlplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1beta2"
+	"github.com/siderolabs/cluster-api-control-plane-provider-talos/controllers"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/lru"
@@ -28,6 +31,13 @@ type SchematicReader func(
 	endpoints []string,
 ) (RunningSchematic, error)
 
+// EtcdReader returns the state of the etcd member of each machine, by machine name.
+type EtcdReader func(
+	ctx context.Context,
+	controlPlane *controlplanev1.TalosControlPlane,
+	machines []clusterv1.Machine,
+) map[string]controllers.EtcdMemberState
+
 // Options holds what a Client needs. Client, APIReader and Inspector are required.
 type Options struct {
 	// Client reads from the cache of the manager and writes.
@@ -42,6 +52,8 @@ type Options struct {
 	// Talos API and the workload cluster.
 	NodeClientFactory inplace.NodeClientFactory
 	NodeDrainer       inplace.NodeDrainer
+	// EtcdReader asks control plane machines for the state of their etcd members. The default uses the Talos API.
+	EtcdReader EtcdReader
 }
 
 // Client is a Cluster API runtime client that serves the in-place update hooks in this process. The CABPT handler
@@ -55,6 +67,10 @@ type Client struct {
 	handler    *inplace.Handler
 	schematic  SchematicReader
 	schematics *lru.Cache
+	etcd       EtcdReader
+
+	// holds has the reason for every reboot that is held back at the moment, by machine.
+	holds sync.Map
 }
 
 var _ runtimeclient.Client = &Client{}
@@ -67,16 +83,22 @@ func NewClient(options Options) *Client {
 		inspector:  options.Inspector,
 		schematic:  options.SchematicReader,
 		schematics: lru.New(cacheSize),
+		etcd:       options.EtcdReader,
 	}
 
 	if client.schematic == nil {
 		client.schematic = newSchematicReader(options.Client)
 	}
 
+	if client.etcd == nil {
+		client.etcd = newEtcdReader(options.Client)
+	}
+
 	client.handler = inplace.NewHandler(options.Client, inplace.Options{
 		NodeClientFactory: options.NodeClientFactory,
 		NodeDrainer:       options.NodeDrainer,
 		InstallerCheck:    client.checkInstaller,
+		BeforeReboot:      client.awaitQuorum,
 	})
 
 	return client

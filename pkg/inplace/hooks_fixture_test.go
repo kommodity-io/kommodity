@@ -54,6 +54,7 @@ const (
 	rollbackText      = "Talos rolled back"
 	onDeleteText      = "strategy type is OnDelete"
 	otherTalos        = "v1.14.8"
+	oldBoot           = "boot-1"
 	yes               = "true"
 
 	inProgress = clusterv1.UpdateInProgressAnnotation
@@ -150,7 +151,7 @@ func machineOn(name string, labels map[string]string, owners []metav1.OwnerRefer
 		Status: clusterv1.MachineStatus{
 			NodeRef: clusterv1.MachineNodeReference{Name: name},
 			NodeInfo: &corev1.NodeSystemInfo{
-				OSImage: "Talos (" + oldTalos + ")", KubeletVersion: oldKube, Architecture: amd64, BootID: "boot-1",
+				OSImage: "Talos (" + oldTalos + ")", KubeletVersion: oldKube, Architecture: amd64, BootID: oldBoot,
 			},
 			Addresses:  clusterv1.MachineAddresses{{Type: clusterv1.MachineInternalIP, Address: "10.0.0.1"}},
 			Conditions: []metav1.Condition{condition(clusterv1.MachineNodeHealthyCondition, metav1.ConditionTrue, "", "")},

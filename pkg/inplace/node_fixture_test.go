@@ -29,6 +29,6 @@ func (n *fakeNode) ApplyConfig(context.Context, []byte, bool) error {
 	return n.applyErr
 }
 
-func (n *fakeNode) BootID(context.Context) (string, error) { return "boot-1", nil }
+func (n *fakeNode) BootID(context.Context) (string, error) { return oldBoot, nil }
 
 func (n *fakeNode) Close() error { return nil }

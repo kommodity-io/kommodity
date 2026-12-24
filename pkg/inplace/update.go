@@ -61,6 +61,11 @@ func (c *Client) updateMachine(
 
 	c.handler.DoUpdateMachine(ctx, request, response)
 
+	reason, held := c.holds.Load(ctrlclient.ObjectKeyFromObject(machine))
+	if held && response.UpdateStatus != runtimehooksv1.MachineUpdateStatusFailed {
+		response.Message = fmt.Sprintf("%s: %s", response.Message, reason)
+	}
+
 	return c.afterStep(ctx, machine, response)
 }
 
@@ -258,6 +263,11 @@ func (c *Client) installerFor(ctx context.Context, request inplace.InstallerChec
 	}
 
 	owner, err := c.ownerOf(ctx, request.Machine)
+	if err != nil {
+		return "", err
+	}
+
+	err = c.checkQuorum(ctx, request.Machine)
 	if err != nil {
 		return "", err
 	}
