@@ -160,26 +160,15 @@ func (leaseStrategy) ValidateUpdate(_ context.Context, obj, old runtime.Object) 
 			storage.ErrObjectIsNotALease.Error())}
 	}
 
-	allErrs := field.ErrorList{}
-	allErrs = append(
-		allErrs,
-		validation.ValidateObjectMetaUpdate(&newLease.ObjectMeta, &oldLease.ObjectMeta, field.NewPath("metadata"))...,
+	return append(
+		validation.ValidateObjectMetaUpdate(&newLease.ObjectMeta, &oldLease.ObjectMeta, field.NewPath("metadata")),
+		validateLease(newLease)...,
 	)
-
-	allErrs = append(allErrs, validateLease(newLease)...)
-
-	return allErrs
 }
 
 // validateLease tests whether required fields in the Lease are set.
 func validateLease(lease *coordinationv1.Lease) field.ErrorList {
-	allErrs := field.ErrorList{}
-	allErrs = append(
-		allErrs,
-		validation.ValidateObjectMeta(&lease.ObjectMeta, true, validation.NameIsDNSSubdomain, field.NewPath("metadata"))...,
-	)
-
-	return allErrs
+	return validation.ValidateObjectMeta(&lease.ObjectMeta, true, validation.NameIsDNSSubdomain, field.NewPath("metadata"))
 }
 
 // Canonicalize normalizes objects.

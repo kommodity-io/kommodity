@@ -1,6 +1,7 @@
 package inplace_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -492,19 +493,24 @@ func TestContractLostElection(t *testing.T) {
 	server.eventually(t, func() error {
 		err := server.client.Get(t.Context(), key, lease)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read the lease: %w", err)
 		}
 
-		lease.Spec.HolderIdentity = ptr.To("another process")
-		lease.Spec.RenewTime = ptr.To(metav1.NowMicro())
+		lease.Spec.HolderIdentity = new("another process")
+		lease.Spec.RenewTime = new(metav1.NowMicro())
 
 		return server.client.Update(t.Context(), lease)
 	})
 	require.Equal(t, "another process", ptr.Deref(lease.Spec.HolderIdentity, ""))
 
-	ended := make(chan error, 1)
+	ended := make(chan struct{})
 
-	go func() { ended <- server.process.Wait() }()
+	go func() {
+		defer close(ended)
+
+		// It ends with an error; only that it ends counts.
+		_ = server.process.Wait()
+	}()
 
 	select {
 	case <-ended:
