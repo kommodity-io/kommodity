@@ -7,6 +7,22 @@ The list is every document kind registered in Talos v1.14.2 and not in v1.13.14.
 Takes "scope" (value path for the message), "talosVersion" and "patches" (rendered strategicPatches lists).
 */}}
 {{- define "kommodity-cluster.validateTalosDocuments" -}}
+{{- if regexMatch `^v?1\.(\d|1[0-2])(\D|$)` (toString .talosVersion) -}}
+{{- /* Every document kind registered in Talos v1.13.14 and not in v1.12.6. EnvironmentConfig is there with any kommodity.logLevel. */ -}}
+{{- $newKinds := splitList " " "BlackholeRouteConfig EnvironmentConfig ExternalVolumeConfig ImageVerificationConfig KubeSpanConfig RoutingRuleConfig TCPProbeConfig VRFConfig" -}}
+{{- $found := list -}}
+{{- range $patches := .patches -}}
+{{- range $patch := fromYamlArray $patches -}}
+{{- $kind := toString (fromYaml $patch).kind -}}
+{{- if has $kind $newKinds -}}
+{{- $found = append $found $kind -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $found -}}
+{{- fail (printf "%s runs Talos %s, which does not know %s: these documents exist from Talos 1.13, and the node would reject its config. Move this pool to Talos 1.13 or later. kommodity.logLevel renders EnvironmentConfig" .scope .talosVersion ($found | uniq | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- end -}}
 {{- if regexMatch `^v?1\.(\d|1[0-3])(\D|$)` (toString .talosVersion) -}}
 {{- $newKinds := splitList " " "BGPInstanceConfig ContainerConfig CRIBaseRuntimeSpecConfig CRICustomizationConfig DiscoveryIdentityConfig DiscoveryServiceConfig EtcFileConfig FilesystemScrubConfig FilesystemTrimConfig HTTPProbeConfig ImageCacheConfig KernelModuleConfig KubeAdmissionControlConfig KubeAggregatorCAConfig KubeAPIServerCAConfig KubeAPIServerConfig KubeAuditPolicyConfig KubeAuthenticationConfig KubeAuthorizerConfig KubeClusterConfig KubeControllerManagerConfig KubeCoreDNSConfig KubeCredentialProviderConfig KubeEtcdEncryptionConfig KubeExternalManifestConfig KubeFlannelCNIConfig KubeInlineManifestConfig KubeletConfig KubeNetworkConfig KubeNodeConfig KubePrismConfig KubeProxyConfig KubeSchedulerConfig KubeServiceAccountConfig KubeStaticPodConfig KubeTalosAPIAccessConfig LVMLogicalVolumeConfig LVMVolumeGroupConfig RAIDArrayConfig SecurityProfileConfig SysctlConfig SysfsConfig UdevRulesConfig UnattendedInstallConfig VethConfig" -}}
 {{- $found := list -}}
