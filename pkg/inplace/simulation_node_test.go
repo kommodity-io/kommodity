@@ -874,6 +874,24 @@ func (n *simulatedNode) EtcdRemoveMemberByID(
 	_ context.Context, request *machineapi.EtcdRemoveMemberByIDRequest,
 ) (*machineapi.EtcdRemoveMemberByIDResponse, error) {
 	other := n.world.nodeAt(int(request.GetMemberId())) //nolint:gosec // A small number.
+
+	// As etcd does: the members that stay must have a quorum, so the last one cannot be removed.
+	left, healthy := 0, 0
+
+	for _, member := range n.world.members() {
+		if other == nil || member.host != other.host {
+			left++
+
+			if member.healthy {
+				healthy++
+			}
+		}
+	}
+
+	if healthy < left/2+1 {
+		return nil, status.Error(codes.Unavailable, "etcdserver: re-configuration failed due to not enough started members")
+	}
+
 	if other != nil {
 		other.leaveEtcd()
 	}
