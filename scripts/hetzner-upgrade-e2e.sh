@@ -19,7 +19,7 @@
 #   HCLOUD_TOKEN     API token, or
 #   HCLOUD_CONTEXT   context of the hcloud CLI to take the token from
 #   PROFILE          full (3 control plane nodes, 2 workers) or small (1 and 1)
-#   STEPS            rows to run, default "1 2 7 3 6 4 5 18 8"
+#   STEPS            rows to run, default "1 2 7 3 6 4 5 19 18 8"
 #   SOAK_MINUTES     how long the soak starts new upgrades, default 120
 #   SOAK_SEED        number that repeats the upgrades and faults of a soak
 #   KEEP             1 leaves the clusters running for the step command
@@ -44,7 +44,7 @@ readonly VERIFY_INTERVAL_SECONDS=10
 readonly DELETE_TIMEOUT="8m"
 
 PROFILE="${PROFILE:-full}"
-STEPS="${STEPS:-1 2 7 3 6 4 5 18 8}"
+STEPS="${STEPS:-1 2 7 3 6 4 5 19 18 8}"
 SOAK_MINUTES="${SOAK_MINUTES:-120}"
 SOAK_SEED="${SOAK_SEED:-$(date +%s)}"
 KEEP="${KEEP:-0}"
@@ -155,8 +155,8 @@ set_profile() {
   local step
   for step in $STEPS; do
     case "$step" in
-      [1-8] | 18) ;;
-      *) die "there is no row $step, the rows are 1 to 8 and 18" ;;
+      [1-8] | 18 | 19) ;;
+      *) die "there is no row $step, the rows are 1 to 8, 18 and 19" ;;
     esac
   done
 }

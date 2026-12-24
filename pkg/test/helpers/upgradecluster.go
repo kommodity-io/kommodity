@@ -587,7 +587,26 @@ func ownerSettled(owner unstructured.Unstructured) error {
 		}
 	}
 
-	return nil
+	return componentsHealthy(owner)
+}
+
+// componentsHealthy checks the API servers, controller managers and schedulers of a control plane. A MachineDeployment
+// has no such condition.
+func componentsHealthy(owner unstructured.Unstructured) error {
+	if owner.GetKind() != "TalosControlPlane" {
+		return nil
+	}
+
+	conditions, _, _ := unstructured.NestedSlice(owner.Object, "status", "conditions")
+
+	for _, item := range conditions {
+		condition, _ := item.(map[string]any)
+		if condition["type"] == "ControlPlaneComponentsHealthy" && condition["status"] == "True" {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("%w: the control plane components of %s are not healthy", errNotSettled, owner.GetName())
 }
 
 // WaitSettled waits until the cluster has been settled for a few samples in a row.

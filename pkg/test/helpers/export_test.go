@@ -57,3 +57,8 @@ func ObserveObjects(machine unstructured.Unstructured, node corev1.Node) NodeObs
 
 	return observation
 }
+
+// OwnerSettled exposes the check of a control plane or MachineDeployment.
+func OwnerSettled(owner unstructured.Unstructured) error {
+	return ownerSettled(owner)
+}

@@ -23,6 +23,9 @@ const (
 	upgradeTalosTarget     = "v1.14.9"
 	upgradeKubernetesStart = "v1.34.3"
 	upgradeKubernetesNext  = "v1.35.3"
+	// Row 19 goes on from there, one minor at a time.
+	upgradeKubernetesBefore = "v1.36.8"
+	upgradeKubernetesLatest = "v1.37.4"
 
 	// Row 18 and row 8 share a cluster, so they need versions between start and target. Only installers of these
 	// exist, no snapshots: a server of that cluster that is replaced would fail the row anyway.
@@ -146,10 +149,11 @@ func upgradeRows() map[string]upgradeRow {
 		"7":  {"refusals", rowRefusals},
 		"8":  {"kommodity dies during an upgrade", rowKills},
 		"18": {"one node was upgraded by hand", rowByHand},
+		"19": {"kubernetes 1.36 to 1.37", rowSchedulerSkew},
 	}
 }
 
-// TestHetznerInPlaceUpgrade runs rows 1 to 8 and 18 of the matrix in docs/prds/0002-in-place-upgrades.md.
+// TestHetznerInPlaceUpgrade runs rows 1 to 8, 18 and 19 of the matrix in docs/prds/0002-in-place-upgrades.md.
 //
 //nolint:paralleltest // The rows of a cluster build on each other, and clusters run one at a time to stay cheap.
 func TestHetznerInPlaceUpgrade(t *testing.T) {
@@ -433,6 +437,22 @@ func rowBoth(t *testing.T, run *upgradeRun) {
 	run.change(t, values, nil)
 	require.NoError(t, helpers.CheckTalosBeforeKubernetes(run.result.Samples,
 		helpers.UpgradeTarget{Talos: values.Talos, Kubernetes: values.Kubernetes}))
+}
+
+// rowSchedulerSkew goes to Kubernetes 1.37, whose scheduler is not ready while an API server of 1.36 is left. An
+// upgrade that waits for it after the first control plane node never ends.
+func rowSchedulerSkew(t *testing.T, run *upgradeRun) {
+	t.Helper()
+
+	run.requireInPlace(t, run.values.Talos)
+
+	for _, version := range []string{upgradeKubernetesBefore, upgradeKubernetesLatest} {
+		values := run.values
+		values.Kubernetes = version
+
+		run.change(t, values, nil)
+		require.NoError(t, helpers.CheckSameBoots(run.result.Before, run.result.After))
+	}
 }
 
 func rowScale(t *testing.T, run *upgradeRun) {

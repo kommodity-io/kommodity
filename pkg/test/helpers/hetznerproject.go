@@ -344,7 +344,7 @@ type HetznerPlan struct {
 // hetznerStepMinutes are what the rows took with 3 control plane nodes and 2 workers, rounded up.
 func hetznerStepMinutes(step string) int {
 	minutes := map[string]int{
-		"1": 0, "2": 4, "3": 11, "4": 5, "5": 12, "6": 2, "7": 9, "8": 28, "18": 10, //nolint:mnd // see above
+		"1": 0, "2": 4, "3": 11, "4": 5, "5": 12, "6": 2, "7": 9, "8": 28, "18": 10, "19": 12, //nolint:mnd // see above
 	}
 
 	return minutes[step]
@@ -454,7 +454,7 @@ type HetznerStepGroup struct {
 func HetznerStepGroups() []HetznerStepGroup {
 	return []HetznerStepGroup{
 		{Cluster: "a", Steps: []string{"1", "2", "7", "3", "6", "4"}},
-		{Cluster: "b", Steps: []string{"5"}},
+		{Cluster: "b", Steps: []string{"5", "19"}},
 		{Cluster: "c", Steps: []string{"18", "8"}},
 	}
 }
