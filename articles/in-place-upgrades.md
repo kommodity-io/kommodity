@@ -5,9 +5,10 @@ servers. Control plane nodes go first, one at a time. Then workers follow, one a
 MachineDeployment. Server IDs, IP addresses and Machine names stay the same. The default, `Replace`, creates a
 new server for every machine.
 
-> Status: no command in this runbook has been run against a Hetzner node yet. The rendered machine configs
-> were checked with `talosctl validate` for Talos 1.13.14, 1.14.2 and 1.14.9. Steps marked **Not yet tested**
-> rest on reading the Talos source only. Try them on a cluster you can lose.
+> Status: tested on Hetzner `cpx22` servers with Talos 1.14.2 to 1.14.9 and Kubernetes 1.34.3 to 1.37.4, on
+> clusters with public IPv4 and factory images. Not tested there: Talos 1.13 to 1.14 through kommodity, private
+> networks, self-built installers, and CAX (ARM) servers. Steps marked **Not yet tested** rest on reading the
+> source only. Try them on a cluster you can lose.
 
 Commands use two files: `kommodity.yaml` is the kubeconfig of kommodity, and `talosconfig` is for the nodes.
 
@@ -27,9 +28,14 @@ private network need a route to it.
 
 - The provider is Hetzner. The chart refuses every other provider. BYOT upgrades Talos itself from
   `talos.imageName`.
-- kommodity runs a release with in-place upgrades. Upgrade kommodity first. An older release starts replacing
-  machines as soon as you apply the new values, and with Talos 1.14 it cannot build a config for the
-  replacements.
+- kommodity runs a release with in-place upgrades, and is started with
+  `KOMMODITY_IN_PLACE_UPGRADES_ENABLED=true`. **Without that setting, or on an older release, kommodity replaces
+  every machine as soon as you apply the new values, and gives no warning.** Upgrade kommodity first. Stop every
+  old process before the new one starts, and back up its database: the old release cannot read it afterwards.
+- kommodity is restarted when it exits. Only one process does the work at a time, and one that loses its turn or
+  its database exits.
+- The control plane uses the rollout strategy `RollingUpdate`, as the chart renders it. With `OnDelete`, nothing
+  is upgraded, and the TalosControlPlane says so.
 - You use chart 0.43.0 or later, and your values use `machineConfig`. The
   [0.42.0 migration guide](../charts/kommodity-cluster/migration/0.42.0.md) lists what replaces
   `strategicPatches`. Moving to that chart with `Replace` replaces every machine, so set `InPlace` in the same
@@ -206,7 +212,11 @@ Nodes get a new config and restart the Kubernetes components. They do not reboot
 
 Change both blocks and apply once. Each node finishes Talos before its Kubernetes version changes. Until the
 last control plane node is done, some components are one minor newer than the oldest kube-apiserver. Apply two
-separate changes if you want to avoid that.
+separate changes to shorten that period.
+
+During the step to Kubernetes 1.37, `kube-scheduler` is not ready on the nodes that are done, until the last
+control plane node has the new version. That is expected. **Do not go back to 1.36 half way.** The rollout then
+stops, and the way out is to set 1.37 again.
 
 ### Follow the progress
 
@@ -220,9 +230,13 @@ kubectl --kubeconfig workload.kubeconfig get nodes -o wide
 
 | Object | Where to look |
 |---|---|
-| TalosControlPlane | Message of the `MachinesSpecUpToDate` condition |
-| MachineDeployment | Message of the `RollingOut` condition |
+| TalosControlPlane | Messages of the `MachinesSpecUpToDate` and `RollingOut` conditions |
+| MachineDeployment | Message of the `RollingOut` condition, and `InPlaceUpgradeHeld` with the strategy `OnDelete` |
 | Machine | `Updating` condition, and the annotation `bootstrap.cluster.x-k8s.io/in-place-upgrade` with the current phase |
+
+On test clusters with three control plane nodes and two or three workers, a Talos upgrade took 10 minutes, a
+Kubernetes upgrade 4 and both together 11. With one control plane node, its API was away for about two minutes.
+Use three control plane nodes when the API has to stay up.
 
 ### Change the schematic
 
@@ -246,14 +260,19 @@ while the strategy is `Replace`: that replaces every machine, including those th
    default `talosctl` image installs `metal`.
 2. Set `InPlace`, the version the nodes run, and an installer with that tag, in one apply.
 
+If you still have to upgrade a node by hand, go through a control plane node:
+`talosctl -e <control-plane-ip> -n <node-ip> upgrade --image ...`. With a worker as the endpoint, `talosctl`
+installs the new version, fails at the drain and does not reboot the node.
+
 A node that already runs the version gets the new config and no OS upgrade. Nodes on an older version are
 upgraded. If a node runs a newer version than the others, use that newer version: downgrades are refused.
 
 ## Nodes with the wrong platform
 
 `ghcr.io/kommodity-io/kommodity-talos-installer:v1.13.10` and the factory's `metal-installer` are built for the
-platform `metal`. Upgrading a Hetzner node with one of them can leave the node running as `metal`, without
-Hetzner's platform configuration.
+platform `metal`. A Hetzner node upgraded with the first of them came back as `metal`, without its hostname and
+provider ID, and registered as a new Node named `talos-...`. kommodity refuses such an image before it touches a
+node. An upgrade with `talosctl` has no such check.
 
 ### Detect
 
@@ -315,8 +334,13 @@ control plane, do that only while all other etcd members are healthy.
 | The installer cannot be pulled or installed | Still on the old version, retried every 5 minutes | Fix the registry or the image |
 | The drain fails on a disruption budget | Uncordoned, retried every 5 minutes | Fix the budget or the workload |
 | The update is blocked because the config needs a reboot (Talos 1.13) | Config not applied | Read the listed fields and undo the change, or replace the machine |
+| Waiting for another control plane node before a reboot | Drained, not rebooted | Fix the node that is named. The attempt fails after about 30 minutes and is tried again |
 | Talos rolled back | On the old version, uncordoned, not tried again | See below |
 | The node does not come back | Down, and no other node starts | Look at the Hetzner console, then see below |
+
+Do not count on Talos to go back to the old version by itself. In tests on virtual machines, a node whose new
+kernel panicked, or whose image had the wrong platform, rebooted into it over and over. From Talos 1.14.9 that
+was also so for a kernel that could not be loaded. Try a self-built installer on a node you can lose first.
 
 A failed update does not turn into a replacement. No other machine in that control plane or MachineDeployment
 starts until the failed one is solved.
@@ -330,16 +354,25 @@ change `talos.installerImage` and apply. To try the same image again, remove the
 kubectl --kubeconfig kommodity.yaml annotate machine <machine> bootstrap.cluster.x-k8s.io/in-place-upgrade-
 ```
 
+### A node that does not come back
+
+After 15 minutes the Machine reports the update as failed. A node that is back but does not become Ready is
+reported after the same time: find the cause on the node with `talosctl`. If it is down, on the Hetzner console:
+
+1. Restart the server and pick the old Talos version in the boot menu. Do not pick "Reset Talos installation": it
+   wipes the node.
+2. When the node answers, run `talosctl -e <control-plane-ip> -n <node-ip> rollback`. Without it, the next reboot
+   goes back to the broken version.
+
+This was tested on virtual machines that boot with GRUB. **Not yet tested** on Hetzner servers, where the nodes
+boot with systemd-boot. If it does not work, [give up on the node](#give-up-on-a-node).
+
+A node that comes back under another name is reported as failed too. Give up on that node.
+
 ### Correct a wrong installer on a machine that has started
 
-**Not yet tested.** A control plane machine in the middle of an update may not pick up corrected values. Correct
-the values and apply first. If the machine keeps the old image, edit its TalosConfig to the same corrected
-image:
-
-```bash
-kubectl --kubeconfig kommodity.yaml get machine <machine> -o jsonpath='{.spec.bootstrap.configRef.name}'
-kubectl --kubeconfig kommodity.yaml edit talosconfig <name>
-```
+Correct the values and apply. Control plane nodes and workers pick up the corrected version and image. This was
+tested with the real controllers on simulated nodes.
 
 ### Give up on a node
 
@@ -360,8 +393,18 @@ On a control plane, do this only while all other etcd members are healthy.
 - A nodepool with one node, and a cluster with one control plane node, is down during the reboot.
 - Nodepools are upgraded in parallel, one node in each. A nodepool with `zones` has one MachineDeployment per
   zone, so it has one node down in each zone.
-- A control plane machine without a Node, and a worker already marked for remediation, are replaced by
-  Cluster API. No upgrade starts in that state.
+- Machines are still replaced when a MachineHealthCheck finds one unhealthy outside an update, when
+  `spec.rollout.after` is set on a MachineDeployment, and when you delete a Machine or scale down.
+- Changing `kommodity.security.enabled`, `network.ipv4.nodeCIDR` or the resolver nameservers does not reach
+  existing workers, because the name of their config does not change.
+- If kommodity is killed while an installer writes to the disk, the installer can run a second time. The old
+  version may then be gone from the node.
+- Do not delete the only worker of a nodepool while it waits for the control plane. Its successor gets the new
+  version at once, and can be newer than the control plane until that is upgraded.
+- While a broken installer is retried, the status leaves out why the last attempt failed. The reason is back
+  after about two minutes.
+- Do not remove the annotation `bootstrap.cluster.x-k8s.io/in-place-upgrade` during an update that is under way:
+  the node stays cordoned. Remove it only [after a rollback](#after-a-rollback).
 - CoreDNS and the other bootstrap manifests are not updated.
 - Not supported: Talos downgrades, SecureBoot installers, and new extensions at the same Talos version.
 - Removed Kubernetes APIs are not checked. Read the Kubernetes release notes first.

@@ -86,12 +86,9 @@ tests:
           count: 1
 
   - it: should fail below Talos 1.13, which has no EnvironmentConfig for the log level
-    template: templates/talos/configtemplate.yaml
+    template: templates/talos/controlplane.yaml
     set:
       talos.version: v1.12.6
-      talos.disableCNI: false
-      talos.disableKubeProxy: false
-      kommodity.global.machineConfig: null
     asserts:
       - failedTemplate:
           errorPattern: "runs Talos v1\\.12\\.6, which does not know EnvironmentConfig: these documents exist from Talos 1\\.13"
