@@ -91,21 +91,25 @@ func (k *KommodityContainers) CheckExits(ctx context.Context, since time.Time) (
 	k.exits = 0
 	k.paused = false
 
-	for _, name := range []string{k.Name, k.Name + secondSuffix} {
-		//nolint:gosec // the name comes from the test
-		output, err := exec.CommandContext(ctx, "docker", "logs", "--since", since.Format(time.RFC3339), name).
-			CombinedOutput()
-		if err != nil {
-			return exits, fmt.Errorf("failed to read the log of %s: %w", name, err)
-		}
+	return exits, errors.Join(CheckNoCrash(ctx, k.Name, since), CheckNoCrash(ctx, k.Name+secondSuffix, since))
+}
 
-		crash := FindCrash(string(output))
-		if crash != "" {
-			return exits, fmt.Errorf("%w: %s: %s", errContainerCrashed, name, crash)
-		}
+// CheckNoCrash fails when a kommodity process crashed since a moment. Docker starts it again, so a crash does not show
+// otherwise.
+func CheckNoCrash(ctx context.Context, container string, since time.Time) error {
+	//nolint:gosec // the name comes from the test
+	output, err := exec.CommandContext(ctx, "docker", "logs", "--since", since.Format(time.RFC3339), container).
+		CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("failed to read the log of %s: %w", container, err)
 	}
 
-	return exits, nil
+	crash := FindCrash(string(output))
+	if crash != "" {
+		return fmt.Errorf("%w: %s: %s", errContainerCrashed, container, crash)
+	}
+
+	return nil
 }
 
 // down ends kommodity with docker kill or docker stop and starts it again after a while.

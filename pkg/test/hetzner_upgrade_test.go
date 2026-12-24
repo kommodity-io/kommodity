@@ -265,6 +265,7 @@ func (u *upgradeRun) row(t *testing.T, step string, run func(t *testing.T, clust
 
 			err := helpers.WriteResult(u.results, fmt.Sprintf("cluster-%s-row-%s", u.cluster.Name, step), u.result)
 			assert.NoError(t, err)
+			assert.NoError(t, helpers.CheckNoCrash(context.WithoutCancel(t.Context()), u.container, u.result.Started))
 		}()
 
 		run(t, u)
