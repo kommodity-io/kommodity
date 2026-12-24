@@ -503,6 +503,76 @@ func TestTwoControllers(t *testing.T) {
 	require.Fail(t, "two processes without an election did no harm")
 }
 
+// TestUpgradeWithASchedulerThatWaits changes the Kubernetes minor version of a control plane, in place and by
+// replacement. The scheduler of the first node is not ready before the last one is done. A machine that is deleted in
+// between is replaced all the same.
+//
+//nolint:paralleltest // One simulation at a time.
+func TestUpgradeWithASchedulerThatWaits(t *testing.T) {
+	if os.Getenv(seedsVariable) == "" {
+		t.Skip("set " + seedsVariable)
+	}
+
+	target := simulatedRelease{Talos: "v1.14.6", Kubernetes: "v1.37.1", Flavour: flavourGood}
+	deletes := planStep{Number: 3, Kind: userDeletes, On: actionKubelet, Nth: 1, At: 2 * time.Second}
+
+	for name, testCase := range map[string]struct {
+		talos         string
+		controlPlanes int
+		inPlace       bool
+		extra         []planStep
+	}{
+		"in place":                       {talos: target.Talos, controlPlanes: 3, inPlace: true},
+		"in place, Talos as well":        {talos: "v1.14.2", controlPlanes: 3, inPlace: true},
+		"in place, a machine is deleted": {talos: target.Talos, controlPlanes: 3, inPlace: true, extra: []planStep{deletes}},
+		"by replacement":                 {talos: target.Talos, controlPlanes: 3},
+		"by replacement, one node":       {talos: target.Talos, controlPlanes: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			steps := []planStep{
+				{Number: 1, Kind: changeControlPlane, At: time.Second, Release: &target},
+				{Number: 2, Kind: changePool, At: time.Second, Release: &target},
+			}
+
+			upgrade := simulate(t, &simulationPlan{
+				ControlPlanes: testCase.controlPlanes, Workers: 1, Elects: true,
+				InPlace: perRole{ControlPlane: testCase.inPlace, Pool: testCase.inPlace},
+				Start:   simulatedRelease{Talos: testCase.talos, Kubernetes: "v1.36.3", Flavour: flavourGood},
+				Steps:   append(steps, testCase.extra...),
+			})
+
+			require.Empty(t, upgrade.violations, "%s", upgrade.report())
+		})
+	}
+}
+
+// TestUpgradeHoldsForAnotherControlPlane deletes a control plane machine just before the next one is installed, and
+// while it is installed. Its node may not reboot before the replacement has joined and votes.
+//
+//nolint:paralleltest // One simulation at a time.
+func TestUpgradeHoldsForAnotherControlPlane(t *testing.T) {
+	if os.Getenv(seedsVariable) == "" {
+		t.Skip("set " + seedsVariable)
+	}
+
+	target := simulatedRelease{Talos: "v1.13.10", Kubernetes: "v1.34.6", Flavour: flavourGood}
+
+	for _, step := range []planStep{
+		{Number: 2, Kind: userDeletes, On: actionInstall, Nth: 2, Index: 0},
+		{Number: 2, Kind: userDeletes, On: actionInstall, Nth: 2, Index: 1},
+		{Number: 2, Kind: userDeletes, On: actionInstall, Nth: 2, Index: 2},
+		{Number: 2, Kind: userDeletes, On: actionReady, Nth: 3, Index: 2},
+	} {
+		upgrade := simulate(t, &simulationPlan{
+			ControlPlanes: 3, InPlace: perRole{ControlPlane: true, Pool: true}, Elects: true,
+			Start: simulatedRelease{Talos: "v1.13.4", Kubernetes: "v1.34.6", Flavour: flavourGood},
+			Steps: []planStep{{Number: 1, Kind: changeControlPlane, At: time.Second, Release: &target}, step},
+		})
+
+		require.Empty(t, upgrade.violations, "%s", upgrade.report())
+	}
+}
+
 func decodeBase64(t *testing.T, text string) []byte {
 	t.Helper()
 

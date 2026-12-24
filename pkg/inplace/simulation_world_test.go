@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blang/semver/v4"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -299,6 +300,7 @@ type etcdMember struct {
 	host    int
 	name    string
 	healthy bool
+	learner bool
 }
 
 func (w *world) members() []etcdMember {
@@ -307,7 +309,9 @@ func (w *world) members() []etcdMember {
 	for _, node := range w.allNodes() {
 		node.mutex.Lock()
 		if node.member {
-			members = append(members, etcdMember{host: node.host, name: node.hostname, healthy: node.up && node.healthy})
+			members = append(members, etcdMember{
+				host: node.host, name: node.hostname, healthy: node.up && node.healthy, learner: node.learner,
+			})
 		}
 		node.mutex.Unlock()
 	}
@@ -315,17 +319,49 @@ func (w *world) members() []etcdMember {
 	return members
 }
 
-func (w *world) hasQuorum() bool {
-	members := w.members()
-	healthy := 0
+// servesOlderMinor reports whether an API server of the cluster is of an older minor version than the node.
+func (w *world) servesOlderMinor(node *simulatedNode) bool {
+	node.mutex.Lock()
+	own := node.kubernetes
+	node.mutex.Unlock()
 
-	for _, member := range members {
-		if member.healthy {
+	return slices.ContainsFunc(w.allNodes(), func(other *simulatedNode) bool {
+		other.mutex.Lock()
+		defer other.mutex.Unlock()
+
+		return other.apiServer != "" && minorOf(other.apiServer) < minorOf(own)
+	})
+}
+
+func minorOf(version string) uint64 {
+	return semver.MustParse(strings.TrimPrefix(version, "v")).Minor
+}
+
+func (w *world) hasQuorum() bool {
+	return w.hasQuorumWithout(nil)
+}
+
+// hasQuorumWithout reports whether etcd has its quorum when a node is down. A learner does not count.
+func (w *world) hasQuorumWithout(node *simulatedNode) bool {
+	voting, healthy := 0, 0
+
+	for _, member := range w.members() {
+		if member.learner {
+			continue
+		}
+
+		voting++
+
+		if member.healthy && (node == nil || member.host != node.host) {
 			healthy++
 		}
 	}
 
-	return healthy > len(members)/2
+	return healthy > voting/2
+}
+
+func (w *world) allNodesBut(node *simulatedNode) []*simulatedNode {
+	return slices.DeleteFunc(slices.Clone(w.allNodes()), func(other *simulatedNode) bool { return other == node })
 }
 
 // connect opens a connection to a node. One that is down either refuses at once or does not answer at all.

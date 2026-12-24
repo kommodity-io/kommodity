@@ -126,9 +126,12 @@ type simulatedNode struct {
 	// serviceLog is the log of machined, where only Talos 1.14.0 to 1.14.5 write about an upgrade.
 	serviceLog []string
 	renderings int
-	etcdData   bool
-	member     bool
-	healthy    bool
+	// apiServer is the version of the kube-apiserver that runs on the node, empty while none does.
+	apiServer string
+	etcdData  bool
+	learner   bool
+	member    bool
+	healthy   bool
 }
 
 func versionBelow(version string, limit string) bool {
@@ -205,7 +208,7 @@ func (n *simulatedNode) boot() {
 
 	n.boots++
 	n.stopping = false
-	n.up, n.ready, n.healthy = true, false, false
+	n.up, n.ready, n.healthy, n.apiServer = true, false, false, ""
 	n.dmesg, n.serviceLog = []string{"machined starting"}, []string{"INFO machined starting"}
 	n.resources = state.WrapCore(namespaced.NewState(inmem.Build))
 
@@ -257,11 +260,43 @@ func (n *simulatedNode) joinEtcd(boots int) {
 		return
 	}
 
-	if !n.member && !n.world.bootstrapped() {
-		return
+	if !n.member {
+		if !n.world.bootstrapped() {
+			return
+		}
+
+		n.learner = slices.ContainsFunc(n.world.allNodesBut(n), (*simulatedNode).isMember)
+		if n.learner {
+			n.world.spawn(n.awaitPromotion)
+		}
 	}
 
 	n.member, n.etcdData, n.healthy = true, true, true
+}
+
+func (n *simulatedNode) isMember() bool {
+	n.mutex.Lock()
+	defer n.mutex.Unlock()
+
+	return n.member
+}
+
+// awaitPromotion lets a new member vote once it has caught up. It runs a healthy etcd service before that as well.
+func (n *simulatedNode) awaitPromotion() {
+	for n.world.pause("learner", 2*time.Second, 90*time.Second) {
+		n.mutex.Lock()
+
+		promoted := !n.learner || !n.member
+		if n.up && n.healthy {
+			n.learner, promoted = false, true
+		}
+
+		n.mutex.Unlock()
+
+		if promoted {
+			return
+		}
+	}
 }
 
 // startKubelet makes the kubelet run what the configuration says and report it.
@@ -297,7 +332,7 @@ func (n *simulatedNode) startKubelet(boots int) {
 func (n *simulatedNode) shutDown() {
 	n.mutex.Lock()
 	server := n.api
-	n.up, n.ready, n.healthy = false, false, false
+	n.up, n.ready, n.healthy, n.apiServer = false, false, false, ""
 	boots := n.boots
 	n.mutex.Unlock()
 
@@ -393,28 +428,64 @@ func (n *simulatedNode) report(ready bool) {
 }
 
 func (n *simulatedNode) renderControlPlane() {
-	ctx := context.Background()
-	started := time.Now().UTC().Format(time.RFC3339Nano)
-
 	n.mutex.Lock()
 	n.renderings++
-	rendering, resources, name := n.renderings, n.resources, n.hostname
+	n.apiServer = n.kubernetes
+	rendering, resources := n.renderings, n.resources
 	n.mutex.Unlock()
 
 	for _, component := range []string{k8s.APIServerID, k8s.ControllerManagerID, k8s.SchedulerID} {
-		put(ctx, resources, k8s.NewStaticPod(k8s.NamespaceName, component), func(pod *k8s.StaticPod) {
+		put(context.Background(), resources, k8s.NewStaticPod(k8s.NamespaceName, component), func(pod *k8s.StaticPod) {
 			pod.TypedSpec().Pod = map[string]any{"rendering": strconv.Itoa(rendering)}
 		})
-		put(ctx, resources, k8s.NewStaticPodStatus(k8s.NamespaceName, "kube-system/"+component+"-"+name),
-			func(podStatus *k8s.StaticPodStatus) {
-				podStatus.TypedSpec().PodStatus = map[string]any{
-					"conditions": []any{map[string]any{typeField: "Ready", statusField: "True"}},
-					"containerStatuses": []any{map[string]any{
-						nameField: component, "state": map[string]any{"running": map[string]any{"startedAt": started}},
-					}},
-				}
-			})
+		n.reportPod(component, component != k8s.SchedulerID || !n.world.servesOlderMinor(n))
 	}
+
+	n.world.spawn(func() { n.awaitScheduler(rendering) })
+}
+
+func (n *simulatedNode) reportPod(component string, ready bool) {
+	n.mutex.Lock()
+	resources, name := n.resources, n.hostname
+	n.mutex.Unlock()
+
+	condition := "False"
+	if ready {
+		condition = "True"
+	}
+
+	put(context.Background(), resources, k8s.NewStaticPodStatus(k8s.NamespaceName, "kube-system/"+component+"-"+name),
+		func(podStatus *k8s.StaticPodStatus) {
+			started := time.Now().UTC().Format(time.RFC3339Nano)
+
+			podStatus.TypedSpec().PodStatus = map[string]any{
+				"conditions": []any{map[string]any{typeField: "Ready", statusField: condition}},
+				"containerStatuses": []any{map[string]any{
+					nameField: component, "state": map[string]any{"running": map[string]any{"startedAt": started}},
+				}},
+			}
+		})
+}
+
+// awaitScheduler makes the scheduler ready once every API server it can reach serves what it asks for. KubePrism sends
+// it to those of all control plane nodes, and one of an older minor version may lack resources: kube-scheduler 1.37 is
+// never ready next to a kube-apiserver 1.36. Here that goes for every minor version. A scheduler that has read everything once stays ready.
+func (n *simulatedNode) awaitScheduler(rendering int) {
+	for n.world.servesOlderMinor(n) {
+		if !n.world.pause("scheduler", time.Second, 15*time.Second) {
+			return
+		}
+
+		n.mutex.Lock()
+		current := n.renderings == rendering && n.apiServer != ""
+		n.mutex.Unlock()
+
+		if !current {
+			return
+		}
+	}
+
+	n.reportPod(k8s.SchedulerID, true)
 }
 
 // interceptUnary adds latency and faults to a call. A lost answer is one whose effect stays.
@@ -834,11 +905,19 @@ func (n *simulatedNode) ServiceList(context.Context, *emptypb.Empty) (*machineap
 func (n *simulatedNode) EtcdMemberList(
 	context.Context, *machineapi.EtcdMemberListRequest,
 ) (*machineapi.EtcdMemberListResponse, error) {
+	n.mutex.Lock()
+	learner := n.learner
+	n.mutex.Unlock()
+
+	if learner {
+		return nil, status.Error(codes.Unavailable, "etcdserver: rpc not supported for learner")
+	}
+
 	members := &machineapi.EtcdMembers{}
 
 	for _, member := range n.world.members() {
 		members.Members = append(members.Members, &machineapi.EtcdMember{
-			Id: uint64(member.host), Hostname: member.name, //nolint:gosec // A small number.
+			Id: uint64(member.host), Hostname: member.name, IsLearner: member.learner, //nolint:gosec // A small number.
 		})
 	}
 
@@ -862,7 +941,7 @@ func (n *simulatedNode) EtcdLeaveCluster(
 func (n *simulatedNode) leaveEtcd() {
 	n.mutex.Lock()
 	was := n.member
-	n.member, n.healthy = false, false
+	n.member, n.learner, n.healthy = false, false, false
 	n.mutex.Unlock()
 
 	if was {

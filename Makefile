@@ -203,7 +203,7 @@ INPLACE_FUZZ_TARGETS = $(shell grep -oh '^func Fuzz[A-Za-z]*' pkg/inplace/fuzz_t
 run-inplace-fuzz-test: ## Simulates in-place upgrades with faults and renders random chart values, fixed and random seeds (requires helm)
 	@echo "random part: INPLACE_SEED=$(INPLACE_SEED)"
 	SIMULATION_SEED=1 SIMULATION_SEEDS=12 CHART_SEED=1 CHART_RUNS=30 \
-	go test ./pkg/inplace -timeout 30m -run '^(Fuzz.*|TestSimulatedUpgrades|TestTwoControllers|TestChart)$$'
+	go test ./pkg/inplace -timeout 30m -run '^(Fuzz.*|TestSimulatedUpgrades|TestUpgrade.*|TestTwoControllers|TestChart)$$'
 	SIMULATION_SEED=$(INPLACE_SEED) SIMULATION_SEEDS=6 CHART_SEED=$(INPLACE_SEED) CHART_RUNS=30 \
 	go test ./pkg/inplace -timeout 30m -run '^(TestSimulatedUpgrades|TestChart)$$'
 
@@ -212,7 +212,7 @@ run-inplace-fuzz-long: $(INPLACE_FUZZ_TARGETS) ## The same for hours, with nativ
 	@echo "INPLACE_SEED=$(INPLACE_SEED)"
 	SIMULATION_SEED=$(INPLACE_SEED) SIMULATION_SEEDS=$(INPLACE_SIMULATIONS) \
 	CHART_SEED=$(INPLACE_SEED) CHART_RUNS=$(INPLACE_CHARTS) \
-	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulatedUpgrades|TestTwoControllers|TestChart)$$'
+	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulatedUpgrades|TestUpgrade.*|TestTwoControllers|TestChart)$$'
 	SIMULATION_MUTATIONS=1 SIMULATION_SEEDS=1 \
 	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulationFindsMistakes|TestTwoControllers)$$'
 

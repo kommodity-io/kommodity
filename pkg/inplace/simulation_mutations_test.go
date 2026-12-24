@@ -45,6 +45,17 @@ type mutation struct {
 	edits []edit
 }
 
+// skewGate is the check of the other control plane machines before an update.
+const skewGate = "err := r.nodesHealthcheckWithSkew(ctx, tcp, healthCheckable(machineList(others)), outdated)"
+
+// noQuorumCheck takes out the check before an installer and a reboot.
+//
+//nolint:gochecknoglobals // A constant.
+var noQuorumCheck = edit{
+	moduleKommodity, "pkg/inplace/quorum.go", "\tif !util.IsControlPlaneMachine(machine) {\n",
+	"\tif !util.IsControlPlaneMachine(machine) || ctx != nil {\n",
+}
+
 // mutations break each invariant at least once.
 //
 //nolint:funlen // A table.
@@ -64,7 +75,16 @@ func mutations() []mutation {
 			{moduleControl, "controllers/inplace.go", "\tif len(decision.claimed) > 0 {\n", "\tif false {\n"},
 			{moduleControl, "controllers/inplace.go", "\tif health.healthy < health.machines || health.hasLearner() {\n",
 				"\tif false {\n"},
+			noQuorumCheck,
 		}},
+		{"a scheduler that waits for the upgrade is waited for", []string{ruleStuck}, []edit{
+			{moduleControl, "controllers/inplace.go", skewGate, strings.Replace(skewGate, "outdated", "nil", 1)},
+		}},
+		{"a replacement waits for a scheduler that waits for it", []string{ruleStuck}, []edit{
+			{moduleControl, "controllers/preflight.go", "healthCheckable(checkable), toReplace); err != nil {\n",
+				"healthCheckable(checkable), toReplace.Filter(collections.Not(collections.ActiveMachines))); err != nil {\n"},
+		}},
+		{"a reboot does not wait for the other members", []string{ruleQuorum}, []edit{noQuorumCheck}},
 		{"etcd is not waited for", []string{ruleQuorum}, []edit{
 			{moduleControl, "controllers/inplace.go", "\tif err != nil {\n\t\tr.Log.WithValues(\"machine\", klog.KObj(candidate))." +
 				"Info(\"deferring in-place update, etcd is not healthy\"",
@@ -72,8 +92,8 @@ func mutations() []mutation {
 					"Info(\"deferring in-place update, etcd is not healthy\""},
 			{moduleControl, "controllers/inplace.go", "\tif health.healthy < health.machines || health.hasLearner() {\n",
 				"\tif false {\n"},
-			{moduleControl, "controllers/inplace.go", "err := r.nodesHealthcheck(ctx, tcp, healthCheckable(machineList(others)));" +
-				" err != nil {", "err := r.nodesHealthcheck(ctx, tcp, healthCheckable(machineList(others))); false {"},
+			{moduleControl, "controllers/inplace.go", skewGate + "; err != nil {", skewGate + "; false {"},
+			noQuorumCheck,
 			{moduleKommodity, "pkg/inplace/simulation_node_test.go", "\t\tn.joinEtcd(boots)\n\n",
 				"\t\tn.world.spawn(func() {\n\t\t\tif n.boots == 1 || n.world.pause(\"etcd\", 10*time.Minute, 11*time.Minute) " +
 					"{\n\t\t\t\tn.joinEtcd(boots)\n\t\t\t}\n\t\t})\n\n"},
@@ -166,6 +186,16 @@ var rarely = map[string]func(*simulationPlan) bool{
 
 		return plan.InPlace.ControlPlane && slices.ContainsFunc(unsupportedFrom(plan.Start),
 			func(release simulatedRelease) bool { return release == *target })
+	},
+	"a scheduler that waits for the upgrade is waited for": func(plan *simulationPlan) bool {
+		return plan.InPlace.ControlPlane && plan.ControlPlanes > 1 && minorOf(plan.Start.Kubernetes) < minorOf(plan.Steps[0].Release.Kubernetes)
+	},
+	"a replacement waits for a scheduler that waits for it": func(plan *simulationPlan) bool {
+		return !plan.InPlace.ControlPlane && minorOf(plan.Start.Kubernetes) < minorOf(plan.Steps[0].Release.Kubernetes)
+	},
+	"a reboot does not wait for the other members": func(plan *simulationPlan) bool {
+		return plan.InPlace.ControlPlane && plan.ControlPlanes > 1 && plan.Start.Talos != plan.Steps[0].Release.Talos &&
+			slices.ContainsFunc(plan.Steps, func(step planStep) bool { return step.Kind == userDeletes })
 	},
 	"the platform is not looked at": func(plan *simulationPlan) bool {
 		return plan.InPlace.ControlPlane && plan.Steps[0].Release.Flavour == flavourMetal

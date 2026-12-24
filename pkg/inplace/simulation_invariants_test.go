@@ -547,7 +547,7 @@ func (i *invariants) checkReboot(action nodeAction) {
 
 	i.checkProtected(node)
 
-	if node.controlPlane && i.world.plan.ControlPlanes > 1 && !i.quorumWithout(node) {
+	if node.controlPlane && i.world.plan.ControlPlanes > 1 && !i.world.hasQuorumWithout(node) {
 		i.world.failf(ruleQuorum, "%s reboots, members are %v", node.server, i.world.members())
 	}
 }
@@ -562,19 +562,6 @@ func (i *invariants) checkProtected(node *simulatedNode) {
 			i.world.failf(ruleRemediation, "%s reboots and a MachineHealthCheck may replace it", node.server)
 		}
 	}
-}
-
-func (i *invariants) quorumWithout(node *simulatedNode) bool {
-	members := i.world.members()
-	healthy := 0
-
-	for _, member := range members {
-		if member.healthy && member.host != node.host {
-			healthy++
-		}
-	}
-
-	return healthy > len(members)/2
 }
 
 func (i *invariants) checkVersions(action nodeAction) {
