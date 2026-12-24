@@ -480,6 +480,10 @@ releases. See the `replace` block in [`go.mod`](go.mod).
   `DevCluster` and `DevMachineTemplate` with the `docker` backend instead.
   Delete Docker clusters made by an older release before you upgrade: their
   objects stay readable but nothing reconciles them.
+- The Scaleway provider no longer has `enableSMTP`. Chart 0.41 and older always
+  render it, and Kommodity then refuses the ScalewayCluster. To keep using such
+  a chart, remove the line before you apply:
+  `helm template ... | sed '/enableSMTP:/d' | kubectl apply -f -`.
 - Helm [`hooks`](https://helm.sh/docs/topics/charts_hooks/) are not supported.
 
 ---
