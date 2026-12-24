@@ -742,6 +742,11 @@ func (i *invariants) unfinished() ([]string, []string) {
 
 		if cause != "" {
 			causes = append(causes, cause)
+
+			// The strategy is reason enough. The status does not go on to say what else would be refused.
+			if i.world.plan.InPlace.of(controlPlane) && i.world.onDelete(controlPlane) {
+				causes = append(causes, causeOnDelete)
+			}
 		}
 	}
 
