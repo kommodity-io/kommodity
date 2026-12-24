@@ -27,7 +27,6 @@ const (
 	hetznerSweepTimeout  = 5 * time.Minute
 
 	hetznerLoadBalancerType    = "lb11"
-	hetznerUploadServerType    = "cx23"
 	hetznerPrimaryIPv4         = "ipv4"
 	hetznerSnapshotGB          = 1.0
 	hetznerHoursPerMonth       = 730.0
@@ -421,7 +420,6 @@ func HetznerStepGroups() []HetznerStepGroup {
 
 type hetznerHourlyPrices struct {
 	server       float64
-	uploadServer float64
 	primaryIP    float64
 	loadBalancer float64
 	snapshot     float64
@@ -445,14 +443,14 @@ func printHetznerEstimate(ctx context.Context, client *hcloud.Client, output io.
 	}
 
 	minutes := plan.Snapshots * hetznerUploadMinutes
-	total := float64(plan.Snapshots) * (prices.uploadServer + prices.primaryIP)
+	total := float64(plan.Snapshots) * (prices.server + prices.primaryIP)
 	maxServers := 1
 
 	var report strings.Builder
 
 	fmt.Fprintf(&report, "Estimate at current Hetzner prices (net, %s, location %s)\n", prices.currency, plan.Location)
 	fmt.Fprintf(&report, "  %-32s %d x %s for %d min  %.3f\n",
-		"snapshot uploads", plan.Snapshots, hetznerUploadServerType, minutes, total)
+		"snapshot uploads", plan.Snapshots, plan.ServerType, minutes, total)
 
 	for _, phase := range plan.Phases {
 		hours := math.Ceil(float64(phase.Minutes) / hetznerMinutesPerHour)
@@ -493,12 +491,6 @@ func hetznerPrices(ctx context.Context, client *hcloud.Client, plan HetznerPlan)
 	prices := hetznerHourlyPrices{currency: pricing.Currency}
 
 	prices.server, err = hetznerServerPrice(ctx, client, plan.ServerType, plan.Location)
-	if err != nil {
-		return prices, err
-	}
-
-	// The upload tool picks its own server type, in fsn1 unless told otherwise.
-	prices.uploadServer, err = hetznerServerPrice(ctx, client, hetznerUploadServerType, plan.Location)
 	if err != nil {
 		return prices, err
 	}

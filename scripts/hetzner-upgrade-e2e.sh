@@ -228,7 +228,7 @@ upload_snapshot() {
   log "uploading the snapshot of Talos $version"
   with_token run_child "$uploader" upload \
     --image-url "https://factory.talos.dev/image/$SCHEMATIC/$version/hcloud-amd64.raw.xz" \
-    --compression xz --architecture x86 --location "$LOCATION" \
+    --compression xz --server-type "$SERVER_TYPE" --location "$LOCATION" \
     --description "Talos $version for run $run_id" \
     --labels "caph-image-name=$run_id-talos-$version,kommodity-e2e-run=$run_id"
 }
