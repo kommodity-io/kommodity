@@ -573,6 +573,31 @@ func TestUpgradeHoldsForAnotherControlPlane(t *testing.T) {
 	}
 }
 
+// TestUpgradeWithAStaleCache lets some caches stand still for a quarter of an hour. A machine whose update has just
+// been triggered may then look finished, and the next one still has to wait.
+//
+//nolint:paralleltest // One simulation at a time.
+func TestUpgradeWithAStaleCache(t *testing.T) {
+	if os.Getenv(seedsVariable) == "" {
+		t.Skip("set " + seedsVariable)
+	}
+
+	target := simulatedRelease{Talos: "v1.14.9", Kubernetes: "v1.34.6", Flavour: flavourGood}
+
+	for seed, start := range map[uint64]time.Duration{512640227: 5 * time.Second, 512640228: 30 * time.Second} {
+		upgrade := simulate(t, &simulationPlan{
+			Seed: seed, ControlPlanes: 3, InPlace: perRole{ControlPlane: true, Pool: true}, Elects: true,
+			Start: simulatedRelease{Talos: "v1.14.6", Kubernetes: "v1.34.6", Flavour: flavourGood},
+			Steps: []planStep{
+				{Number: 1, Kind: changeControlPlane, At: time.Second, Release: &target},
+				{Number: 2, Kind: faultStale, At: start, For: 15 * time.Minute},
+			},
+		})
+
+		require.Empty(t, upgrade.violations, "%s", upgrade.report())
+	}
+}
+
 func decodeBase64(t *testing.T, text string) []byte {
 	t.Helper()
 
