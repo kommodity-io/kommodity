@@ -213,7 +213,8 @@ run-inplace-fuzz-long: $(INPLACE_FUZZ_TARGETS) ## The same for hours, with nativ
 	SIMULATION_SEED=$(INPLACE_SEED) SIMULATION_SEEDS=$(INPLACE_SIMULATIONS) \
 	CHART_SEED=$(INPLACE_SEED) CHART_RUNS=$(INPLACE_CHARTS) \
 	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulatedUpgrades|TestTwoControllers|TestChart)$$'
-	SIMULATION_MUTATIONS=1 go test ./pkg/inplace -v -timeout 600m -run '^TestSimulationFindsMistakes$$'
+	SIMULATION_MUTATIONS=1 SIMULATION_SEEDS=1 \
+	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulationFindsMistakes|TestTwoControllers)$$'
 
 .PHONY: $(INPLACE_FUZZ_TARGETS)
 $(INPLACE_FUZZ_TARGETS):

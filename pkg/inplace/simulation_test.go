@@ -477,20 +477,27 @@ func TestTwoControllers(t *testing.T) {
 		})
 	}
 
-	const tries = 10
+	const (
+		harmful = 8 // Without an election, this seed created a worker too many.
+		tries   = 40
+	)
 
-	for seed := range uint64(tries) {
-		together := run(seed, false)
-		if len(together.violations) == 0 {
-			continue
-		}
+	elected := run(harmful, true)
+	require.Empty(t, elected.violations, "%s", elected.report())
 
-		t.Logf("seed %d without an election: %s: %s", seed, together.violations[0].rule, together.violations[0].text)
-
-		elected := run(seed, true)
-		require.Empty(t, elected.violations, "%s", elected.report())
-
+	if os.Getenv(mutationsVariable) == "" {
 		return
+	}
+
+	// Few seeds do harm, and one that only asks too often proves nothing.
+	for seed := range uint64(tries) {
+		for _, broken := range run(harmful+seed, false).violations {
+			if broken.rule != ruleBusy {
+				t.Logf("seed %d without an election: %s: %s", harmful+seed, broken.rule, broken.text)
+
+				return
+			}
+		}
 	}
 
 	require.Fail(t, "two processes without an election did no harm")
