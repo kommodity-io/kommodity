@@ -69,7 +69,8 @@ func SetupReconcilers(ctx context.Context,
 		}
 	}
 
-	// Not gated: annotations can be left from the time before the feature was turned off.
+	// Not gated: annotations can be left from the time before the feature was turned off. They are only
+	// removed from Machines without an update under way.
 	err = (&inplace.MarkerReconciler{
 		Client:    (*manager).GetClient(),
 		APIReader: (*manager).GetAPIReader(),

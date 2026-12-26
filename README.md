@@ -459,6 +459,15 @@ the annotation is ignored and machines are replaced. Turning it on affects the w
 rollout then needs the machine templates the old MachineSet refers to, and stops if they were deleted. Chart
 versions that set `helm.sh/resource-policy: keep` on the templates keep them.
 
+Do not set it back to `false` while a Machine has the annotation
+`in-place-updates.internal.cluster.x-k8s.io/update-in-progress`. The update then stops, the node can stay
+cordoned, and health checks skip that Machine. If it happened, set it to `true` again and let the update finish,
+or delete the Machine.
+
+One Kommodity process runs the controllers, chosen by a lease in the `kommodity` namespace, whether or not
+in-place upgrades are enabled. A process that loses the lease or its database exits, so run Kommodity with a
+restart policy.
+
 Provider settings are managed in
 [`pkg/provider/providers.yaml`](pkg/provider/providers.yaml): name, repository,
 Go module, CRD filter/deny lists, and API scheme locations. Providers must be
