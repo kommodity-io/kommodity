@@ -543,7 +543,10 @@ created — the `AzureClusterIdentity`'s `clientSecret` — is shared across clu
 keep or remove.)
 
 The `AzureCluster` CR carries `helm.sh/resource-policy: keep`, so Helm does not delete it directly.
-CAPI's deletion flow drives the sequence: `Cluster` → `AzureCluster` → Azure resources. The ASO
+CAPI's deletion flow drives the sequence: `Cluster` → `AzureCluster` → Azure resources. The
+`AzureMachineTemplate` and `TalosConfigTemplate` CRs carry the same annotation, because old
+MachineSets still reference them after an upgrade renames them. They are owned by the `Cluster` and
+garbage-collected with it. The ASO
 NSG/RouteTable CRs (BYO-VNet only) do not carry this annotation and are deleted by Helm directly,
 after which Kommodity's embedded ARM reconciler deletes the corresponding Azure resources.
 
