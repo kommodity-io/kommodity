@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/logging"
@@ -30,6 +31,10 @@ import (
 // (see controller.NewAggregatedControllerManager, which registers "/convert"). The embedded
 // CRDs all declare this same service path; it must stay in sync with the webhook server.
 const conversionWebhookPath = "/convert"
+
+// capiGroup is the core CAPI API group. Every other CAPI contract group, those of
+// the providers included, is a subdomain of it.
+const capiGroup = "cluster.x-k8s.io"
 
 // conversionWebhook is the strategy name indicating a CRD uses webhook conversion.
 const conversionWebhook = "Webhook"
@@ -64,21 +69,17 @@ func AddAllProvidersToScheme(scheme *runtime.Scheme) error {
 	return addAllProvidersToScheme(scheme)
 }
 
-// GetProviderGroupResources returns a map of provider groups to their resource kinds.
-func (pc *Cache) GetProviderGroupResources() map[string][]string {
-	groups := make(map[string][]string)
+// CRDNames returns the names of all cached provider CRDs.
+func (pc *Cache) CRDNames() []string {
+	names := make([]string, 0)
 
-	for group, objs := range pc.providerCRDs {
-		kinds := make([]string, len(objs))
-		for i, obj := range objs {
-			kind, _, _ := unstructured.NestedString(obj.Object, "spec", "names", "kind")
-			kinds[i] = kind
+	for _, objs := range pc.providerCRDs {
+		for _, obj := range objs {
+			names = append(names, obj.GetName())
 		}
-
-		groups[group] = kinds
 	}
 
-	return groups
+	return names
 }
 
 // LoadCache loads all provider CRDs into the cache.
@@ -137,10 +138,7 @@ func (pc *Cache) ApplyCRDProviders(ctx context.Context,
 				}
 			}
 
-			crdGVR := apiextensionsv1.SchemeGroupVersion.
-				WithResource("customresourcedefinitions")
-
-			err := pc.load(ctx, client, crdGVR, &obj)
+			err := pc.load(ctx, client, crdGVR(), &obj)
 			if err != nil {
 				return fmt.Errorf("failed to load CRD for group %s: %w", group, err)
 			}
@@ -169,8 +167,6 @@ func (pc *Cache) ReconcileConversionCABundles(
 	fingerprint := sha256.Sum256(webhookCRT)
 	logger.Info("Reconciling conversion webhook caBundles",
 		zap.String("certFingerprint", hex.EncodeToString(fingerprint[:8])))
-
-	crdGVR := apiextensionsv1.SchemeGroupVersion.WithResource("customresourcedefinitions")
 
 	for _, objs := range pc.providerCRDs {
 		for _, obj := range objs {
@@ -207,7 +203,7 @@ func (pc *Cache) ReconcileConversionCABundles(
 				return fmt.Errorf("failed to marshal caBundle patch for %s: %w", name, err)
 			}
 
-			_, err = client.Resource(crdGVR).Patch(ctx, name, types.MergePatchType, patchBytes, metav1.PatchOptions{})
+			_, err = client.Resource(crdGVR()).Patch(ctx, name, types.MergePatchType, patchBytes, metav1.PatchOptions{})
 			if err != nil {
 				return fmt.Errorf("failed to patch conversion caBundle for CRD %s: %w", name, err)
 			}
@@ -369,6 +365,10 @@ func (pc *Cache) loadCRDCache(ctx context.Context, cfg *config.KommodityConfig) 
 }
 
 // stripDeprecatedVersions keeps only the non-deprecated versions in spec.versions.
+//
+// CRDs in the CAPI groups keep all versions. CAPI deprecates a version while
+// existing databases still store objects in it, and the API server refuses a
+// CRD update that drops a version listed in status.storedVersions.
 func stripDeprecatedVersions(ctx context.Context, obj *unstructured.Unstructured) error {
 	logger := logging.FromContext(ctx)
 
@@ -378,6 +378,10 @@ func stripDeprecatedVersions(ctx context.Context, obj *unstructured.Unstructured
 	err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &crd)
 	if err != nil {
 		return fmt.Errorf("failed to convert CRD %s: %w", obj.GetName(), err)
+	}
+
+	if isCAPIGroup(crd.Spec.Group) {
+		return nil
 	}
 
 	dropped := make([]string, 0)
@@ -412,6 +416,10 @@ func stripDeprecatedVersions(ctx context.Context, obj *unstructured.Unstructured
 	obj.Object = updated
 
 	return nil
+}
+
+func isCAPIGroup(group string) bool {
+	return group == capiGroup || strings.HasSuffix(group, "."+capiGroup)
 }
 
 func (pc *Cache) loadCRDInScheme(group string, obj *unstructured.Unstructured) {
