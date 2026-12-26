@@ -6,8 +6,9 @@ MachineDeployment. Server IDs, IP addresses and Machine names stay the same. The
 new server for every machine.
 
 > Status: tested on Hetzner `cpx22` servers with Talos 1.14.2 to 1.14.9 and Kubernetes 1.34.3 to 1.37.4, on
-> clusters with public IPv4 and factory images. Not tested there: Talos 1.13 to 1.14 through kommodity, private
-> networks, self-built installers, and CAX (ARM) servers. Steps marked **Not yet tested** rest on reading the
+> clusters with public IPv4 and factory images. Not tested there: clusters created by an earlier kommodity release
+> or an earlier chart, Talos 1.13 to 1.14 through kommodity, private networks, self-built installers, disk
+> encryption, and CAX (ARM) servers. Steps marked **Not yet tested** rest on reading the
 > source only. Try them on a cluster you can lose.
 
 Commands use two files: `kommodity.yaml` is the kubeconfig of kommodity, and `talosconfig` is for the nodes.
@@ -31,7 +32,9 @@ private network need a route to it.
 - kommodity runs a release with in-place upgrades, and is started with
   `KOMMODITY_IN_PLACE_UPGRADES_ENABLED=true`. **Without that setting, or on an older release, kommodity replaces
   every machine as soon as you apply the new values, and gives no warning.** Upgrade kommodity first. Stop every
-  old process before the new one starts, and back up its database: the old release cannot read it afterwards.
+  old process, back up the database, and then start the new one: the old release cannot read it afterwards.
+- Leave the setting on until every update has finished. Turning it off stops an update half way: the node can stay
+  cordoned, and health checks skip its Machine. Turn it on again to finish.
 - kommodity is restarted when it exits. Only one process does the work at a time, and one that loses its turn or
   its database exits.
 - The control plane uses the rollout strategy `RollingUpdate`, as the chart renders it. With `OnDelete`, nothing
@@ -64,11 +67,12 @@ go on Hetzner: `helm upgrade` conflicts on `controlPlaneEndpoint.host` unless yo
 If you do use `helm upgrade`, move to chart 0.41.4 first and change no value in that step. From 0.41.4 the
 templates carry `helm.sh/resource-policy: keep`. Chart 0.42.0 does not have it, so skip that version. Helm reads that annotation from the object in the cluster, so
 if the first upgrade to it also changes a version, Helm still deletes the old template. Check it before you go
-on. Every line must end in `keep`:
+on. Expect at least one HCloudMachineTemplate for the control plane and one per nodepool, and one
+TalosConfigTemplate per nodepool. Every line of this cluster must end in `keep`. No output means the check
+failed:
 
 ```bash
 kubectl --kubeconfig kommodity.yaml get hcloudmachinetemplates,talosconfigtemplates \
-  -l app.kubernetes.io/managed-by=kommodity \
   -o jsonpath='{range .items[*]}{.kind}/{.metadata.name} {.metadata.annotations.helm\.sh/resource-policy}{"\n"}{end}'
 ```
 
@@ -334,7 +338,8 @@ control plane, do that only while all other etcd members are healthy.
 | The installer cannot be pulled or installed | Still on the old version, retried every 5 minutes | Fix the registry or the image |
 | The drain fails on a disruption budget | Uncordoned, retried every 5 minutes | Fix the budget or the workload |
 | The update is blocked because the config needs a reboot (Talos 1.13) | Config not applied | Read the listed fields and undo the change, or replace the machine |
-| Waiting for another control plane node before a reboot | Drained, not rebooted | Fix the node that is named. The attempt fails after about 30 minutes and is tried again |
+| Waiting for another control plane node before a reboot | Installed, not rebooted. It still has its workload, or is drained if the other node failed during the drain | Fix the node that is named. The attempt fails after about 30 minutes and is tried again |
+| A worker waits because its pool has a Machine without a Node, and that Machine can never join | Not touched | See [A worker that can never join](#a-worker-that-can-never-join) |
 | Talos rolled back | On the old version, uncordoned, not tried again | See below |
 | The node does not come back | Down, and no other node starts | Look at the Hetzner console, then see below |
 
@@ -374,6 +379,18 @@ A node that comes back under another name is reported as failed too. Give up on 
 Correct the values and apply. Control plane nodes and workers pick up the corrected version and image. This was
 tested with the real controllers on simulated nodes.
 
+### A worker that can never join
+
+A wrong `talos.imageName` or a deleted snapshot gives a Machine without a Node. Its whole pool then waits, also
+after you correct the values, and deleting the Machine creates it again from the old template.
+
+1. Set the `replicas` of the nodepool back to the number of machines that have a Node, or to 0 if none has. Change
+   nothing else, and apply.
+2. Correct the value and apply.
+3. When the pool is done, set `replicas` to the number you want and apply.
+
+**Not yet tested** on a cluster.
+
 ### Give up on a node
 
 Deleting the Machine creates a new server from the snapshot in `talos.imageName`:
@@ -405,6 +422,8 @@ On a control plane, do this only while all other etcd members are healthy.
   after about two minutes.
 - Do not remove the annotation `bootstrap.cluster.x-k8s.io/in-place-upgrade` during an update that is under way:
   the node stays cordoned. Remove it only [after a rollback](#after-a-rollback).
+- A node below Talos 1.13 installs, drains and reboots by itself. The other control plane nodes are only checked
+  before the install starts.
 - CoreDNS and the other bootstrap manifests are not updated.
 - Not supported: Talos downgrades, SecureBoot installers, and new extensions at the same Talos version.
 - Removed Kubernetes APIs are not checked. Read the Kubernetes release notes first.
