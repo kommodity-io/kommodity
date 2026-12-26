@@ -1,0 +1,94 @@
+suite: test that pools below Talos 1.14 get no document their nodes reject
+values:
+  - ../values.hetzner.yaml
+release:
+  name: test-cluster
+  namespace: default
+templates:
+  - templates/*
+set:
+  talos.version: v1.13.14
+tests:
+  - it: should fail for the control plane and name the documents
+    template: templates/talos/controlplane.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "kommodity\\.controlplane runs Talos v1\\.13\\.14, which does not know KubeFlannelCNIConfig, KubeProxyConfig, KubeletConfig: these documents exist from Talos 1\\.14"
+
+  - it: should fail for a nodepool that stays behind
+    template: templates/talos/configtemplate.yaml
+    set:
+      talos.version: v1.14.9
+      kommodity.nodepools.default.talos.version: v1.13.14
+    asserts:
+      - failedTemplate:
+          errorPattern: "kommodity\\.nodepools\\.default runs Talos v1\\.13\\.14, which does not know KubeletConfig"
+
+  - it: should fail on pool labels
+    template: templates/talos/configtemplate.yaml
+    set: &fragments
+      talos.disableCNI: false
+      talos.disableKubeProxy: false
+      kommodity.global.machineConfig: null
+      kommodity.nodepools.default.labels.team: a
+    asserts:
+      - failedTemplate:
+          errorPattern: "does not know KubeNodeConfig"
+
+  - it: should fail on a document under extraDocuments
+    template: templates/talos/configtemplate.yaml
+    set:
+      <<: *fragments
+      kommodity.nodepools.default.machineConfig.extraDocuments: |
+        apiVersion: v1alpha1
+        kind: SysctlConfig
+        sysctls: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: "does not know KubeNodeConfig, SysctlConfig"
+
+  - it: should render a control plane that uses v1alpha1 fragments
+    template: templates/talos/controlplane.yaml
+    set: &supported
+      talos.disableCNI: false
+      talos.disableKubeProxy: false
+      kommodity.global.machineConfig: null
+      kommodity.controlplane.machineConfig:
+        machine:
+          kubelet:
+            extraArgs:
+              cloud-provider: external
+        cluster:
+          network:
+            cni:
+              name: none
+          proxy:
+            disabled: true
+    asserts:
+      - equal:
+          path: spec.controlPlaneConfig.controlplane.talosVersion
+          value: v1.13.14
+
+  - it: should render workers that use v1alpha1 fragments
+    template: templates/talos/configtemplate.yaml
+    set: *supported
+    asserts:
+      - equal:
+          path: spec.template.spec.talosVersion
+          value: v1.13.14
+
+  - it: should not look at Talos 1.14 pre-releases
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.14.0-alpha.1
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: should fail below Talos 1.13, which has no EnvironmentConfig for the log level
+    template: templates/talos/controlplane.yaml
+    set:
+      talos.version: v1.12.6
+    asserts:
+      - failedTemplate:
+          errorPattern: "runs Talos v1\\.12\\.6, which does not know EnvironmentConfig: these documents exist from Talos 1\\.13"

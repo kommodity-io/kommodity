@@ -1,5 +1,12 @@
 # Default values for kommodity-cluster.
 kommodity:
+  # How a change of the Talos or Kubernetes version reaches existing machines:
+  # - Replace: each machine is replaced by a new one.
+  # - InPlace: each machine is upgraded and keeps its server. Hetzner only. Needs talos.installerImage and a
+  #   kommodity release with in-place upgrades: an older one starts replacing the machines instead.
+  # Read articles/in-place-upgrades.md before changing this. Going back to Replace replaces every machine.
+  upgradeStrategy: Replace
+
   provider:
     name: Docker
 
@@ -296,6 +303,7 @@ kommodity:
 
     # Talos version and imageName can be overridden here, otherwise the top-level talos.version and talos.imageName are used
     # This is especially useful for Talos upgrades, where it is recommended to not upgrade all nodes at once (https://docs.siderolabs.com/talos/v1.12/configure-your-talos-cluster/lifecycle-management/upgrading-talos)
+    # The same applies to talos.installerImage and talos.allowSchematicChange (upgradeStrategy InPlace only).
     # talos:
     #   version: v1.14.5
     #   imageName: talos-base-v1.14.5
@@ -391,11 +399,13 @@ kommodity:
     #
     #   # Rolling update strategy for the MachineDeployment. Higher maxSurge lets
     #   # replacement machines join before old ones are removed; keep maxUnavailable at 0 for storage nodepools.
+    #   # upgradeStrategy InPlace uses maxSurge 0 and maxUnavailable 1 and rejects other values.
     #   rollingUpdate:
     #     maxSurge: 1       # default 1
     #     maxUnavailable: 0 # default 0
 
     #   # Talos version and imageName can be overridden here, otherwise the top-level talos.version and talos.imageName are used
+    #   # The same applies to talos.installerImage and talos.allowSchematicChange (upgradeStrategy InPlace only).
     #   talos:
     #     version: v1.14.5
     #     imageName: talos-base-v1.14.5
@@ -459,6 +469,15 @@ kommodity:
 talos:
   version: v1.14.5
   imageName: my-talos-image
+  # Installer image for kommodity.upgradeStrategy InPlace, required there and rejected with Replace. The tag
+  # must be talos.version, optionally followed by a suffix such as -custom2. A digest may follow the tag. The
+  # image must be built for the platform the nodes run on, so hcloud-installer on Hetzner and not
+  # metal-installer. Example:
+  #   factory.talos.dev/hcloud-installer/<schematic>:v1.14.5
+  installerImage: ""
+  # Allow an in-place upgrade to an installer with another image factory schematic than the node runs, or
+  # from a schematic to a self-built installer. The schematic decides which extensions the node has.
+  allowSchematicChange: false
   autoBootstrap:
     enabled: true
     # Network Discovery frequency

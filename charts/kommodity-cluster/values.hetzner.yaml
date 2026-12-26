@@ -197,3 +197,7 @@ talos:
   # ARM (CAX) server types need a separate --architecture arm snapshot with its
   # own image name.
   imageName: kommodity-talos-hcloud-v1.14.5
+  # For upgrades that keep the servers, set kommodity.upgradeStrategy to InPlace and name the installer with
+  # the same Talos version and the same extensions as the snapshot. imageName is then used for new servers
+  # only. See articles/in-place-upgrades.md.
+  # installerImage: factory.talos.dev/hcloud-installer/<schematic>:v1.14.5

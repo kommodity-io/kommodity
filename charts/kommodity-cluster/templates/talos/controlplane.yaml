@@ -1,3 +1,4 @@
+{{- include "kommodity-cluster.validateUpgradeStrategy" . -}}
 ---
 apiVersion: controlplane.cluster.x-k8s.io/v1alpha3
 kind: TalosControlPlane
@@ -6,6 +7,10 @@ metadata:
   namespace: {{ $.Release.Namespace }}
   labels:
     app.kubernetes.io/managed-by: kommodity
+  {{- with (include "kommodity-cluster.upgradeAnnotations" (dict "poolValues" .Values.kommodity.controlplane "allValues" .Values) | fromJson) }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   {{- if and (hasKey .Values.kommodity.controlplane "kubernetes") (hasKey .Values.kommodity.controlplane.kubernetes "version") }}
   version: {{ $.Values.kommodity.controlplane.kubernetes.version }}
@@ -138,3 +143,10 @@ spec:
       {{- if not (empty $inlineManifests) }}
 {{ $inlineManifests | nindent 6 }}
       {{- end }}
+      {{- /* Installer image for in-place upgrades */ -}}
+      {{- $installerPatch := include "kommodity-cluster.installerPatch" (dict "poolValues" $cp "allValues" $.Values "talosVersion" (default (include "kommodity.talosVersion" $) (dig "talos" "version" "" $cp))) }}
+      {{- if not (empty $installerPatch) }}
+{{ $installerPatch | nindent 6 }}
+      {{- end }}
+      {{- $raidPatch := include "kommodity.talos.raidArrays" (dict "raidArrays" $cp.raidArrays) | trim }}
+      {{- include "kommodity-cluster.validateTalosDocuments" (dict "scope" "kommodity.controlplane" "talosVersion" (default (include "kommodity.talosVersion" $) (dig "talos" "version" "" $cp)) "patches" (list $mergedPatch $raidPatch $inlineManifests)) }}
