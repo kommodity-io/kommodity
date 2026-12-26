@@ -222,5 +222,13 @@ func getHetznerClient() (*hcloud.Client, error) {
 		return nil, errHcloudTokenNotSet
 	}
 
-	return hcloud.NewClient(hcloud.WithToken(token)), nil
+	options := []hcloud.ClientOption{hcloud.WithToken(token)}
+
+	// The hcloud CLI and hcloud-upload-image read the same variable. Tests point it at a fake API.
+	endpoint := os.Getenv("HCLOUD_ENDPOINT")
+	if endpoint != "" {
+		options = append(options, hcloud.WithEndpoint(endpoint))
+	}
+
+	return hcloud.NewClient(options...), nil
 }

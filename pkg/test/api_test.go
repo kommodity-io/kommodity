@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	// --- Setup ---
 	var err error
 
-	env, err = helpers.SetupContainers()
+	env, err = helpers.SetupEnvironment()
 	if err != nil {
 		log.Println("Failed to set up test containers:", err)
 		env.Teardown()
@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 	// Run tests
 	code := m.Run()
 
-	if code != 0 {
+	if code != 0 && env.Kommodity != nil {
 		err := helpers.WriteKommodityLogsToFile(env.Kommodity, kommodityLogFile)
 		if err != nil {
 			log.Printf("Failed to write Kommodity container logs to file: %v", err)
@@ -167,14 +167,7 @@ func TestCreateHetznerCluster(t *testing.T) {
 	})
 
 	// Create secret that holds the Hetzner Cloud API token
-	_, err = client.CoreV1().Secrets("default").Create(ctx, &corev1.Secret{
-		Name: "hetzner",
-		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{
-			"hcloud": []byte(hcloudToken),
-		},
-	}, metav1.CreateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, helpers.CreateHetznerSecret(ctx, client, "default"))
 
 	// Install Hetzner cluster helm chart in Kommodity
 	helpers.InstallKommodityClusterChartHetzner(t, env, clusterName, "default")
