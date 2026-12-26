@@ -474,6 +474,35 @@ compatible with Cluster API `v1.15.x`.
 The Talos, Hetzner, KubeVirt and BYOT providers carry patches on top of these
 releases. See the `replace` block in [`go.mod`](go.mod).
 
+### Upgrading to Cluster API 1.15
+
+1. Stop every Kommodity replica.
+2. Back up the database. Without a backup there is no way back to a release on
+   Cluster API 1.10, such as `v0.189.2`.
+3. Start the new release.
+
+- The point of no return is the first start of the new release, when it applies
+  its CRDs, before any object is rewritten. From then on the old release exits
+  at startup with `status.storedVersions[1]: Invalid value: "v1beta2": must
+  appear in spec.versions`.
+- An old replica that is still running can no longer read or write Cluster API
+  objects once a new replica has started.
+- Do not start the old release while the new one runs. Before it exits, it can
+  overwrite provider CRDs with older schemas. If that happened, stop it and
+  restart Kommodity, which applies the current CRDs again.
+- To go back, stop every replica, restore the backup and start the old release.
+- Clusters on Talos 1.14 with chart 0.41 or older cannot get new or replaced
+  machines after the upgrade: Talos rejects the config they get. Existing
+  machines keep running. Pause autoscaling and health checks before the upgrade
+  and do not scale until the cluster uses chart 0.42.1 or later. That chart
+  replaces every machine, see the
+  [migration guide](charts/kommodity-cluster/migration/0.42.0.md).
+- Health checks on the control plane now replace machines. Earlier releases only
+  marked an unhealthy control plane machine. Now it is deleted and created again
+  when there is more than one and etcd keeps its quorum. To keep the old
+  behaviour, apply `kommodity.controlplane.healthCheck.enabled: false` before
+  the upgrade.
+
 ### Limitations
 
 - Cluster API 1.15 has no `DockerCluster` or `DockerMachine`. The chart renders
@@ -482,8 +511,10 @@ releases. See the `replace` block in [`go.mod`](go.mod).
   objects stay readable but nothing reconciles them.
 - The Scaleway provider no longer has `enableSMTP`. Chart 0.41 and older always
   render it, and Kommodity then refuses the ScalewayCluster. To keep using such
-  a chart, remove the line before you apply:
+  a chart on Talos 1.13, remove the line before you apply:
   `helm template ... | sed '/enableSMTP:/d' | kubectl apply -f -`.
+- The field `restrictJoin` of a TalosConfig is not supported. Workers that set it
+  cannot join.
 - Helm [`hooks`](https://helm.sh/docs/topics/charts_hooks/) are not supported.
 
 ---
