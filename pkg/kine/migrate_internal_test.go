@@ -3,6 +3,7 @@ package kine
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"google.golang.org/grpc"
@@ -149,10 +151,160 @@ func TestMigrateKeyFollowsNamespaceChange(t *testing.T) {
 	assert.JSONEq(t, otherNamespace, string(get(ctx, t, client, testResourcePrefix+"team-b/app-config").Value))
 }
 
-// TestDeletedOtherRevisionDetectsAlreadyDeletedKeys pins the Kine behavior
-// moveKey relies on: a compare-and-delete of an already deleted key reports
-// success, with a tombstone whose revision differs from the compared one.
-func TestDeletedOtherRevisionDetectsAlreadyDeletedKeys(t *testing.T) {
+// TestMigrateKeyHandlesWritesJustBeforeTheDelete: an older replica writes the
+// old-layout key after the migration last read it, right before the migration
+// deletes it. Kine versions report a key that is already gone differently.
+func TestMigrateKeyHandlesWritesJustBeforeTheDelete(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a deletion is not undone by the copy", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		client := startTestKine(ctx, t)
+
+		create(ctx, t, client, testLegacyKey, testObject("1"))
+		entry := get(ctx, t, client, testLegacyKey)
+
+		store := &interruptedDeleteKV{KV: client.KV, beforeDelete: func() {
+			assert.NotNil(t, get(ctx, t, client, testNewKey), "the copy must exist by now")
+			remove(ctx, t, client, entry)
+		}}
+
+		_, err := migrateKey(ctx, store, testResourcePrefix, entry)
+		require.NoError(t, err)
+		assert.Nil(t, store.beforeDelete, "the deletion must have been made")
+
+		assert.Nil(t, get(ctx, t, client, testLegacyKey))
+		assert.Nil(t, get(ctx, t, client, testNewKey), "a deleted object must not be resurrected")
+	})
+
+	t.Run("an update is moved", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		client := startTestKine(ctx, t)
+
+		create(ctx, t, client, testLegacyKey, testObject("1"))
+		entry := get(ctx, t, client, testLegacyKey)
+
+		store := &interruptedDeleteKV{KV: client.KV, beforeDelete: func() {
+			update(ctx, t, client, entry, testObject("2"))
+		}}
+
+		moved, err := migrateKey(ctx, store, testResourcePrefix, entry)
+		require.NoError(t, err)
+		assert.True(t, moved)
+
+		assert.Nil(t, get(ctx, t, client, testLegacyKey))
+		assert.JSONEq(t, testObject("2"), string(get(ctx, t, client, testNewKey).Value))
+	})
+}
+
+// interruptedDeleteKV runs beforeDelete once, right before the first
+// transaction that deletes a key.
+type interruptedDeleteKV struct {
+	clientv3.KV
+
+	beforeDelete func()
+}
+
+func (s *interruptedDeleteKV) Txn(ctx context.Context) clientv3.Txn {
+	return &interruptedDeleteTxn{Txn: s.KV.Txn(ctx), store: s}
+}
+
+type interruptedDeleteTxn struct {
+	clientv3.Txn
+
+	store   *interruptedDeleteKV
+	deletes bool
+}
+
+func (t *interruptedDeleteTxn) If(cmps ...clientv3.Cmp) clientv3.Txn {
+	t.Txn = t.Txn.If(cmps...)
+
+	return t
+}
+
+func (t *interruptedDeleteTxn) Then(ops ...clientv3.Op) clientv3.Txn {
+	t.deletes = slices.ContainsFunc(ops, clientv3.Op.IsDelete)
+	t.Txn = t.Txn.Then(ops...)
+
+	return t
+}
+
+func (t *interruptedDeleteTxn) Else(ops ...clientv3.Op) clientv3.Txn {
+	t.Txn = t.Txn.Else(ops...)
+
+	return t
+}
+
+func (t *interruptedDeleteTxn) Commit() (*clientv3.TxnResponse, error) {
+	if t.deletes && t.store.beforeDelete != nil {
+		t.store.beforeDelete()
+		t.store.beforeDelete = nil
+	}
+
+	return t.Txn.Commit() //nolint:wrapcheck // the wrapper must be transparent
+}
+
+// TestAlreadyDeleted covers the responses of both Kine versions, whichever one
+// the build uses.
+func TestAlreadyDeleted(t *testing.T) {
+	t.Parallel()
+
+	const (
+		revision          = 7
+		tombstoneRevision = 9
+	)
+
+	deleteResponse := func(prevKVs ...*mvccpb.KeyValue) *clientv3.TxnResponse {
+		return &clientv3.TxnResponse{Succeeded: true, Responses: []*etcdserverpb.ResponseOp{{
+			Response: &etcdserverpb.ResponseOp_ResponseDeleteRange{
+				ResponseDeleteRange: &etcdserverpb.DeleteRangeResponse{PrevKvs: prevKVs},
+			},
+		}}}
+	}
+	failedCompare := func(kvs ...*mvccpb.KeyValue) *clientv3.TxnResponse {
+		return &clientv3.TxnResponse{Succeeded: false, Responses: []*etcdserverpb.ResponseOp{{
+			Response: &etcdserverpb.ResponseOp_ResponseRange{
+				ResponseRange: &etcdserverpb.RangeResponse{Kvs: kvs},
+			},
+		}}}
+	}
+
+	tests := []struct {
+		name string
+		resp *clientv3.TxnResponse
+		want bool
+	}{
+		{name: "v1.14.2 deleted it", resp: deleteResponse(&mvccpb.KeyValue{ModRevision: revision}), want: false},
+		{
+			name: "v1.14.2 found a tombstone",
+			resp: deleteResponse(&mvccpb.KeyValue{ModRevision: tombstoneRevision}),
+			want: true,
+		},
+		{name: "v0.17.10 deleted it", resp: deleteResponse(), want: false},
+		{name: "v0.17.10 found no key", resp: failedCompare(), want: true},
+		{
+			name: "both found a newer version",
+			resp: failedCompare(&mvccpb.KeyValue{ModRevision: tombstoneRevision}),
+			want: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, test.want, alreadyDeleted(test.resp, revision))
+		})
+	}
+}
+
+// TestAlreadyDeletedWithKine checks alreadyDeleted against the Kine version the
+// build uses.
+func TestAlreadyDeletedWithKine(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -174,11 +326,8 @@ func TestDeletedOtherRevisionDetectsAlreadyDeletedKeys(t *testing.T) {
 
 	first := deleteAt()
 	require.True(t, first.Succeeded)
-	assert.False(t, deletedOtherRevision(first, entry.ModRevision), "a genuine delete reports the compared revision")
-
-	second := deleteAt()
-	require.True(t, second.Succeeded, "Kine reports deleting an already deleted key as success")
-	assert.True(t, deletedOtherRevision(second, entry.ModRevision), "the already deleted key must be detected")
+	assert.False(t, alreadyDeleted(first, entry.ModRevision), "a genuine delete must not look like a missing key")
+	assert.True(t, alreadyDeleted(deleteAt(), entry.ModRevision), "the already deleted key must be detected")
 }
 
 func TestMigrationLockSerializesHolders(t *testing.T) {
