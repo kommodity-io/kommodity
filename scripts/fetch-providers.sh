@@ -23,6 +23,8 @@ for i in $(seq 0 $((count - 1))); do
     module="github.com/${repo}"
   fi
 
+  # .Dir is empty until the module is in the module cache.
+  go mod download "$module"
   version=$(go list -mod=mod -m -f '{{.Version}}' "$module" 2>/dev/null)
   module_dir=$(go list -mod=mod -m -f '{{.Dir}}' "$module" 2>/dev/null)
 
