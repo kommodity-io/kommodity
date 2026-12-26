@@ -190,6 +190,9 @@ run-inplace-contract-test: ## Upgrades fake Talos clusters in place with the rea
 
 # INPLACE_SEED=<seed> runs the random part of a failed run again. SIMULATION_SEED=<seed> SIMULATION_SEEDS=1 with
 # go test -v -run TestSimulatedUpgrades ./pkg/inplace repeats one simulation.
+# About 1 random simulation in 60 fails on a limit that the runbook accepts:
+# "replaced" for the only worker of a waiting pool that a user deletes (seed 512640261), and
+# "silent" while a broken installer is retried (seed 512640281). Any other failure is new.
 ifndef INPLACE_SEED
 INPLACE_SEED := $(shell date +%s)
 endif
@@ -210,11 +213,11 @@ run-inplace-fuzz-test: ## Simulates in-place upgrades with faults and renders ra
 .PHONY: run-inplace-fuzz-long
 run-inplace-fuzz-long: $(INPLACE_FUZZ_TARGETS) ## The same for hours, with native fuzzing and mistakes that the simulation has to find
 	@echo "INPLACE_SEED=$(INPLACE_SEED)"
+	SIMULATION_MUTATIONS=1 SIMULATION_SEEDS=1 \
+	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulationFindsMistakes|TestTwoControllers)$$'
 	SIMULATION_SEED=$(INPLACE_SEED) SIMULATION_SEEDS=$(INPLACE_SIMULATIONS) \
 	CHART_SEED=$(INPLACE_SEED) CHART_RUNS=$(INPLACE_CHARTS) \
 	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulatedUpgrades|TestUpgrade.*|TestTwoControllers|TestChart)$$'
-	SIMULATION_MUTATIONS=1 SIMULATION_SEEDS=1 \
-	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulationFindsMistakes|TestTwoControllers)$$'
 
 .PHONY: $(INPLACE_FUZZ_TARGETS)
 $(INPLACE_FUZZ_TARGETS):
