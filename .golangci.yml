@@ -26,3 +26,6 @@ linters:
       - path: "pkg/ui/api/"
         linters: [revive]
         text: "avoid meaningless package names"
+      # The same versions, kinds and conditions in the fake servers and tables of many tests.
+      - path: "pkg/inplace/.*_test\\.go"
+        linters: [goconst]

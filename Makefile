@@ -188,6 +188,41 @@ run-inplace-contract-test: ## Upgrades fake Talos clusters in place with the rea
 	KOMMODITY_TEST_CONTRACT_BINARY=$(CURDIR)/bin/kommodity \
 	go test -race -run TestContract -v -timeout 120m -parallel 16 ./pkg/inplace
 
+# INPLACE_SEED=<seed> runs the random part of a failed run again. SIMULATION_SEED=<seed> SIMULATION_SEEDS=1 with
+# go test -v -run TestSimulatedUpgrades ./pkg/inplace repeats one simulation.
+# About 1 random simulation in 60 fails on a limit that the runbook accepts:
+# "replaced" for the only worker of a waiting pool that a user deletes (seed 512640261), and
+# "silent" while a broken installer is retried (seed 512640281). Any other failure is new.
+ifndef INPLACE_SEED
+INPLACE_SEED := $(shell date +%s)
+endif
+# How long the long run fuzzes each target, and how many simulations and charts it runs.
+INPLACE_FUZZ_TIME ?= 5m
+INPLACE_SIMULATIONS ?= 400
+INPLACE_CHARTS ?= 1000
+INPLACE_FUZZ_TARGETS = $(shell grep -oh '^func Fuzz[A-Za-z]*' pkg/inplace/fuzz_test.go | cut -c6-)
+
+.PHONY: run-inplace-fuzz-test
+run-inplace-fuzz-test: ## Simulates in-place upgrades with faults and renders random chart values, fixed and random seeds (requires helm)
+	@echo "random part: INPLACE_SEED=$(INPLACE_SEED)"
+	SIMULATION_SEED=1 SIMULATION_SEEDS=12 CHART_SEED=1 CHART_RUNS=30 \
+	go test ./pkg/inplace -timeout 30m -run '^(Fuzz.*|TestSimulatedUpgrades|TestUpgrade.*|TestTwoControllers|TestChart)$$'
+	SIMULATION_SEED=$(INPLACE_SEED) SIMULATION_SEEDS=6 CHART_SEED=$(INPLACE_SEED) CHART_RUNS=30 \
+	go test ./pkg/inplace -timeout 30m -run '^(TestSimulatedUpgrades|TestChart)$$'
+
+.PHONY: run-inplace-fuzz-long
+run-inplace-fuzz-long: $(INPLACE_FUZZ_TARGETS) ## The same for hours, with native fuzzing and mistakes that the simulation has to find
+	@echo "INPLACE_SEED=$(INPLACE_SEED)"
+	SIMULATION_MUTATIONS=1 SIMULATION_SEEDS=1 \
+	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulationFindsMistakes|TestTwoControllers)$$'
+	SIMULATION_SEED=$(INPLACE_SEED) SIMULATION_SEEDS=$(INPLACE_SIMULATIONS) \
+	CHART_SEED=$(INPLACE_SEED) CHART_RUNS=$(INPLACE_CHARTS) \
+	go test ./pkg/inplace -v -timeout 600m -run '^(TestSimulatedUpgrades|TestUpgrade.*|TestTwoControllers|TestChart)$$'
+
+.PHONY: $(INPLACE_FUZZ_TARGETS)
+$(INPLACE_FUZZ_TARGETS):
+	go test ./pkg/inplace -run '^$$' -fuzz '^$@$$' -fuzztime $(INPLACE_FUZZ_TIME)
+
 .PHONY: run-helm-unit-tests
 run-helm-unit-tests:
 	helm unittest charts/*
