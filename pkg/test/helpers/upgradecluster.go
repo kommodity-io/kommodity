@@ -883,17 +883,16 @@ func (w *Watcher) Stop() ([]Sample, Availability) {
 
 // RowResult is the record of one row of the matrix.
 type RowResult struct {
-	Row          string         `json:"row"`
-	Cluster      string         `json:"cluster"`
-	Target       UpgradeTarget  `json:"target"`
-	Started      time.Time      `json:"started"`
-	Finished     time.Time      `json:"finished"`
-	Before       []NodeState    `json:"before"`
-	After        []NodeState    `json:"after"`
-	Samples      []Sample       `json:"samples"`
-	Availability Availability   `json:"availability"`
-	Notes        []string       `json:"notes,omitempty"`
-	Extra        map[string]any `json:"extra,omitempty"`
+	Row          string        `json:"row"`
+	Cluster      string        `json:"cluster"`
+	Target       UpgradeTarget `json:"target"`
+	Started      time.Time     `json:"started"`
+	Finished     time.Time     `json:"finished"`
+	Before       []NodeState   `json:"before"`
+	After        []NodeState   `json:"after"`
+	Samples      []Sample      `json:"samples"`
+	Availability Availability  `json:"availability"`
+	Notes        []string      `json:"notes,omitempty"`
 }
 
 // WriteResult writes a result as JSON. Results hold no credentials.

@@ -133,7 +133,8 @@ stop_child() {
 
 set_paths() {
   work_dir="${TMPDIR:-/tmp}/kommodity-e2e-$run_id"
-  results_dir="${RESULTS_DIR:-${TMPDIR:-/tmp}/kommodity-e2e-results/$run_id}"
+  # Always a directory of this run alone: cleanup deletes files in it that hold the token.
+  results_dir="$(realpath -m "${RESULTS_DIR:-${TMPDIR:-/tmp}/kommodity-e2e-results}")/$run_id"
 }
 
 build_tool() {
