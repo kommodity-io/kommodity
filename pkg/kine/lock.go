@@ -142,7 +142,7 @@ func acquireMigrationLock(ctx context.Context, client *clientv3.Client, settings
 				store:     client.KV,
 				holder:    holder,
 				leaseID:   lease.ID,
-				revision:  resp.Header.Revision,
+				revision:  resp.Header.GetRevision(),
 				heldUntil: sent.Add(settings.validity()),
 				settings:  settings,
 			}, nil
@@ -222,7 +222,7 @@ func (l *migrationLock) renew(ctx context.Context) error {
 		return ErrMigrationLockLost
 	}
 
-	l.revision = resp.Header.Revision
+	l.revision = resp.Header.GetRevision()
 	l.heldUntil = sent.Add(l.settings.validity())
 
 	return nil

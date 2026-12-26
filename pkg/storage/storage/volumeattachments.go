@@ -18,7 +18,7 @@ import (
 	"k8s.io/apiserver/pkg/storage/storagebackend"
 	"k8s.io/apiserver/pkg/storage/storagebackend/factory"
 	"k8s.io/kubernetes/pkg/api/legacyscheme"
-	"sigs.k8s.io/structured-merge-diff/v4/fieldpath"
+	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 )
 
 const volumeAttachmentResource = "volumeattachments"
@@ -109,7 +109,7 @@ func (volumeAttachmentStrategy) GetResetFields() map[fieldpath.APIVersion]*field
 	return fields
 }
 
-func (volumeAttachmentStrategy) AllowCreateOnUpdate() bool {
+func (volumeAttachmentStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
@@ -184,7 +184,7 @@ func (v volumeAttachmentStrategy) ValidateUpdate(ctx context.Context, obj, old r
 func (volumeAttachmentStrategy) Canonicalize(_ runtime.Object) {
 }
 
-func (volumeAttachmentStrategy) AllowUnconditionalUpdate() bool {
+func (volumeAttachmentStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return false
 }
 

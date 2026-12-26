@@ -10,6 +10,7 @@ import (
 	v1 "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
+	"k8s.io/klog/v2"
 	controllersa "k8s.io/kubernetes/pkg/controller/serviceaccount"
 	"k8s.io/kubernetes/pkg/serviceaccount"
 )
@@ -92,6 +93,7 @@ func buildTokenController(
 	}
 
 	tokenController, err := controllersa.NewTokensController(
+		klog.Background(),
 		saInformer,
 		secretInformer,
 		kubeClient,

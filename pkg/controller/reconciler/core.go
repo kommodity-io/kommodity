@@ -7,10 +7,29 @@ import (
 
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/logging"
-	capi_controllers "sigs.k8s.io/cluster-api/controllers"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
+	"sigs.k8s.io/cluster-api/core/reconcilers/cluster"
+	"sigs.k8s.io/cluster-api/core/reconcilers/clusterclass"
+	"sigs.k8s.io/cluster-api/core/reconcilers/clusterresourceset"
+	"sigs.k8s.io/cluster-api/core/reconcilers/clusterresourcesetbinding"
+	"sigs.k8s.io/cluster-api/core/reconcilers/machine"
+	"sigs.k8s.io/cluster-api/core/reconcilers/machinedeployment"
+	"sigs.k8s.io/cluster-api/core/reconcilers/machinehealthcheck"
+	"sigs.k8s.io/cluster-api/core/reconcilers/machineset"
+	"sigs.k8s.io/cluster-api/core/setup"
+	"sigs.k8s.io/cluster-api/core/reconcilers/machinehealthcheck/cel"
+	"sigs.k8s.io/cluster-api/pkg/dynamiccache"
+	"sigs.k8s.io/cluster-api/util/cache"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+)
+
+const (
+	// dynamicCacheName identifies the cache CAPI uses for infrastructure machines and bootstrap configs.
+	dynamicCacheName = "kommodity"
+
+	// mhcProgramCacheTTL is how long a compiled MachineHealthCheck expression is kept, as in upstream CAPI.
+	mhcProgramCacheTTL = time.Hour
 )
 
 type coreModule struct {
@@ -40,9 +59,14 @@ func setupCAPI(ctx context.Context, manager ctrl.Manager,
 	remoteConnectionGracePeriod time.Duration) error {
 	logger := logging.FromContext(ctx)
 
+	dynamicCache, err := setup.NewDynamicCache(manager, dynamicCacheName, "")
+	if err != nil {
+		return fmt.Errorf("failed to create dynamic cache: %w", err)
+	}
+
 	logger.Info("Setting up ClusterClass controller")
 
-	err := setupClusterClassWithManager(ctx, manager, opt)
+	err = setupClusterClassWithManager(ctx, manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup ClusterClass controller: %w", err)
 	}
@@ -56,14 +80,14 @@ func setupCAPI(ctx context.Context, manager ctrl.Manager,
 
 	logger.Info("Setting up Machine controller")
 
-	err = setupMachineWithManager(ctx, manager, clusterCache, opt, remoteConnectionGracePeriod)
+	err = setupMachineWithManager(ctx, manager, clusterCache, dynamicCache, opt, remoteConnectionGracePeriod)
 	if err != nil {
 		return fmt.Errorf("failed to setup Machine controller: %w", err)
 	}
 
 	logger.Info("Setting up MachineSet controller")
 
-	err = setupMachineSetWithManager(ctx, manager, clusterCache, opt)
+	err = setupMachineSetWithManager(ctx, manager, clusterCache, dynamicCache, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup MachineSet controller: %w", err)
 	}
@@ -102,7 +126,7 @@ func setupCAPI(ctx context.Context, manager ctrl.Manager,
 func setupClusterWithManager(ctx context.Context, manager ctrl.Manager,
 	clusterCache clustercache.ClusterCache, opt controller.Options,
 	remoteConnectionGracePeriod time.Duration) error {
-	err := (&capi_controllers.ClusterReconciler{
+	err := (&cluster.Reconciler{
 		Client:                      manager.GetClient(),
 		APIReader:                   manager.GetAPIReader(),
 		ClusterCache:                clusterCache,
@@ -116,7 +140,7 @@ func setupClusterWithManager(ctx context.Context, manager ctrl.Manager,
 }
 
 func setupClusterClassWithManager(ctx context.Context, manager ctrl.Manager, opt controller.Options) error {
-	err := (&capi_controllers.ClusterClassReconciler{
+	err := (&clusterclass.Reconciler{
 		Client: manager.GetClient(),
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
@@ -127,12 +151,13 @@ func setupClusterClassWithManager(ctx context.Context, manager ctrl.Manager, opt
 }
 
 func setupMachineWithManager(ctx context.Context, manager ctrl.Manager,
-	clusterCache clustercache.ClusterCache, opt controller.Options,
+	clusterCache clustercache.ClusterCache, dynamicCache dynamiccache.DynamicCache, opt controller.Options,
 	remoteConnectionGracePeriod time.Duration) error {
-	err := (&capi_controllers.MachineReconciler{
+	err := (&machine.Reconciler{
 		Client:                      manager.GetClient(),
 		APIReader:                   manager.GetAPIReader(),
 		ClusterCache:                clusterCache,
+		DynamicCache:                dynamicCache,
 		RemoteConditionsGracePeriod: remoteConnectionGracePeriod,
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
@@ -143,7 +168,7 @@ func setupMachineWithManager(ctx context.Context, manager ctrl.Manager,
 }
 
 func setupMachineDeploymentWithManager(ctx context.Context, manager ctrl.Manager, opt controller.Options) error {
-	err := (&capi_controllers.MachineDeploymentReconciler{
+	err := (&machinedeployment.Reconciler{
 		Client:    manager.GetClient(),
 		APIReader: manager.GetAPIReader(),
 	}).SetupWithManager(ctx, manager, opt)
@@ -155,11 +180,12 @@ func setupMachineDeploymentWithManager(ctx context.Context, manager ctrl.Manager
 }
 
 func setupMachineSetWithManager(ctx context.Context, manager ctrl.Manager,
-	clusterCache clustercache.ClusterCache, opt controller.Options) error {
-	err := (&capi_controllers.MachineSetReconciler{
+	clusterCache clustercache.ClusterCache, dynamicCache dynamiccache.DynamicCache, opt controller.Options) error {
+	err := (&machineset.Reconciler{
 		Client:       manager.GetClient(),
 		APIReader:    manager.GetAPIReader(),
 		ClusterCache: clusterCache,
+		DynamicCache: dynamicCache,
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup MachineSet: %w", err)
@@ -170,9 +196,10 @@ func setupMachineSetWithManager(ctx context.Context, manager ctrl.Manager,
 
 func setupMachineHealthCheckWithManager(ctx context.Context, manager ctrl.Manager,
 	clusterCache clustercache.ClusterCache, opt controller.Options) error {
-	err := (&capi_controllers.MachineHealthCheckReconciler{
+	err := (&machinehealthcheck.Reconciler{
 		Client:       manager.GetClient(),
 		ClusterCache: clusterCache,
+		ProgramCache: cache.New[cel.ProgramEntry](ctx, mhcProgramCacheTTL),
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {
 		return fmt.Errorf("failed to setup MachineHealthCheck: %w", err)
@@ -183,7 +210,7 @@ func setupMachineHealthCheckWithManager(ctx context.Context, manager ctrl.Manage
 
 func setupClusterResourceSetWithManager(ctx context.Context, manager ctrl.Manager,
 	clusterCache clustercache.ClusterCache, opt controller.Options) error {
-	err := (&capi_controllers.ClusterResourceSetReconciler{
+	err := (&clusterresourceset.Reconciler{
 		Client:       manager.GetClient(),
 		ClusterCache: clusterCache,
 	}).SetupWithManager(ctx, manager, opt, manager.GetCache())
@@ -198,7 +225,7 @@ func setupClusterResourceSetBindingWithManager(
 	ctx context.Context,
 	manager ctrl.Manager,
 	opt controller.Options) error {
-	err := (&capi_controllers.ClusterResourceSetBindingReconciler{
+	err := (&clusterresourcesetbinding.Reconciler{
 		Client: manager.GetClient(),
 	}).SetupWithManager(ctx, manager, opt)
 	if err != nil {

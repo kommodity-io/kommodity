@@ -237,11 +237,11 @@ func validateConfigMap(cfg *corev1.ConfigMap) field.ErrorList {
 func (configMapStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowCreateOnUpdate determines if create is allowed on update.
-func (configMapStrategy) AllowCreateOnUpdate() bool {
+func (configMapStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
 // AllowUnconditionalUpdate determines if update can ignore resource version.
-func (configMapStrategy) AllowUnconditionalUpdate() bool {
+func (configMapStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }

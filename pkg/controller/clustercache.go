@@ -5,11 +5,25 @@ import (
 	"fmt"
 
 	"github.com/kommodity-io/kommodity/pkg/controller/index"
-	kubeindex "sigs.k8s.io/cluster-api/api/v1beta1/index"
+	appsv1 "k8s.io/api/apps/v1"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
+	"sigs.k8s.io/cluster-api/core/setup"
+	kubeindex "sigs.k8s.io/cluster-api/util/index"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 )
+
+const clusterCacheName = "kommodity-clustercache"
+
+// clusterCacheClientOptions configures the clients for workload clusters. CAPI and the Talos control plane provider
+// share them. What Cluster API reads directly has to be read directly here too: it lists some kinds in pages, which
+// fails on a cache, and then no Machine with a Node can be deleted.
+func clusterCacheClientOptions() clustercache.ClientOptions {
+	options := setup.ClusterCacheClientOptions(clusterCacheName, 0, 0)
+	options.Cache.DisableFor = append(options.Cache.DisableFor, &appsv1.Deployment{})
+
+	return options
+}
 
 func setupClusterCacheWithManager(ctx context.Context, manager ctrl.Manager,
 	opt controller.Options) (clustercache.ClusterCache, error) {
@@ -26,9 +40,7 @@ func setupClusterCacheWithManager(ctx context.Context, manager ctrl.Manager,
 				index.NodeNameIndex,
 			},
 		},
-		Client: clustercache.ClientOptions{
-			UserAgent: "kommodity-clustercache",
-		},
+		Client: clusterCacheClientOptions(),
 	}, opt)
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup ClusterCache: %w", err)

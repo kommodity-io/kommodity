@@ -13,7 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util/predicates"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
-	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
+	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1beta2"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/go-logr/zapr"
 )
@@ -390,11 +390,11 @@ func oidcAudienceFromMachineConfig(machineConfigData []byte) (string, error) {
 		return "", fmt.Errorf("failed to load machine config: %w", err)
 	}
 
-	if provider.Cluster() == nil || provider.Cluster().APIServer() == nil {
+	if provider.K8sAPIServerConfig() == nil {
 		return "", nil
 	}
 
-	extraArgs := provider.Cluster().APIServer().ExtraArgs()
+	extraArgs := provider.K8sAPIServerConfig().ExtraArgs()
 	if extraArgs == nil {
 		return "", nil
 	}

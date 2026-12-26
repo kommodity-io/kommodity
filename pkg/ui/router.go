@@ -11,17 +11,17 @@ import (
 	"strconv"
 	"sync"
 
-	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
+	taloscontrolplanev1 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1beta2"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	componentbaseversion "k8s.io/component-base/version"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"github.com/kommodity-io/kommodity/pkg/ui/api"
+	"github.com/kommodity-io/kommodity/pkg/version"
 )
 
 // KubeconfigSection holds configuration for rendering a kubeconfig section.
@@ -155,7 +155,7 @@ func (r *Router) handleApp(writer http.ResponseWriter, req *http.Request) {
 		keyTitle:   "Dashboard",
 		"Metrics":  buildDashboardMetricCards(metrics),
 		"Clusters": clusters,
-		keyVersion: getKommodityVersion(),
+		keyVersion: version.Version,
 		"KubeconfigSection": KubeconfigSection{
 			ID:            r.cfg.InstanceName,
 			ContentBase64: base64.StdEncoding.EncodeToString([]byte(kubeconfigContent)),
@@ -181,7 +181,7 @@ func (r *Router) handleApp(writer http.ResponseWriter, req *http.Request) {
 // handleInfo returns basic system information such as version.
 func (r *Router) handleInfo(writer http.ResponseWriter, _ *http.Request) {
 	info := map[string]string{
-		"version": getKommodityVersion(),
+		"version": version.Version,
 	}
 
 	writer.Header().Set("Content-Type", "application/json")
@@ -435,7 +435,7 @@ func (r *Router) renderClusterNotFound(writer http.ResponseWriter, req *http.Req
 	data := map[string]any{
 		keyTitle:      "Cluster: " + clusterName,
 		"ClusterName": clusterName,
-		keyVersion:    getKommodityVersion(),
+		keyVersion:    version.Version,
 	}
 
 	err := r.renderPageOrContent(writer, req, pageClusterNotFound, data)
@@ -481,7 +481,7 @@ func buildClusterDetailData(
 		"ClusterName":    clusterName,
 		"ClusterMetrics": clusterMetrics,
 		"HasAutoscaler":  hasAutoscaler,
-		keyVersion:       getKommodityVersion(),
+		keyVersion:       version.Version,
 		"KubeconfigSection": KubeconfigSection{
 			ID:            clusterName,
 			ContentBase64: base64.StdEncoding.EncodeToString([]byte(kubeconfigContent)),
@@ -647,13 +647,4 @@ func mustParsePage(
 	return template.Must(
 		template.New("").Funcs(templateFuncs()).ParseFS(templatesFS, files...),
 	)
-}
-
-func getKommodityVersion() string {
-	versionInfo := componentbaseversion.Get()
-	if versionInfo.GitVersion == "" {
-		return "development"
-	}
-
-	return versionInfo.GitVersion
 }

@@ -80,7 +80,7 @@ func TestMigrateNamespacedKeys(t *testing.T) {
 	eventEntry, err := kineKV.Get(ctx, "/registry/events/team-a/evt")
 	require.NoError(t, err)
 	require.Len(t, eventEntry.Kvs, 1)
-	assert.NotZero(t, eventEntry.Kvs[0].Lease, "migrated Events must keep expiring")
+	assert.NotZero(t, eventEntry.Kvs[0].GetLease(), "migrated Events must keep expiring")
 }
 
 func startKine(ctx context.Context, t *testing.T) (string, clientv3.KV) {
@@ -138,7 +138,7 @@ func assertValue(ctx context.Context, t *testing.T, kineKV clientv3.KV, key stri
 	require.NoError(t, err)
 
 	if assert.Len(t, resp.Kvs, 1, "expected %s to exist", key) {
-		assert.JSONEq(t, value, string(resp.Kvs[0].Value), "value of %s", key)
+		assert.JSONEq(t, value, string(resp.Kvs[0].GetValue()), "value of %s", key)
 	}
 }
 

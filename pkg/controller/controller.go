@@ -61,7 +61,6 @@ func NewAggregatedControllerManager(ctx context.Context,
 	logger.Info("Creating controller manager")
 
 	webhookServer := getWebhookServerConfig(kommodityConfig, deps.WebhookCertPEM, deps.WebhookKeyPEM)
-	webhookServer.Register("/convert", crwebconv.NewWebhookHandler(scheme))
 
 	manager, err := ctrl.NewManager(
 		genericServerConfig.LoopbackClientConfig,
@@ -91,6 +90,8 @@ func NewAggregatedControllerManager(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("failed to create controller manager: %w", err)
 	}
+
+	webhookServer.Register("/convert", crwebconv.NewWebhookHandler(scheme, manager.GetConverterRegistry()))
 
 	controllerOpts := controller.Options{
 		MaxConcurrentReconciles: MaxConcurrentReconciles,

@@ -119,3 +119,21 @@ func containsAny(groups []string, candidates []string) bool {
 
 	return false
 }
+
+// ConditionsAwareAuthorize implements authorizer.Authorizer for an authorizer
+// that is not conditions-aware.
+func (a AdminAuthorizer) ConditionsAwareAuthorize(
+	ctx context.Context,
+	attrs auth.Attributes,
+) auth.ConditionsAwareDecision {
+	return auth.ConditionsAwareDecisionFromParts(a.Authorize(ctx, attrs))
+}
+
+// EvaluateConditions implements authorizer.Authorizer; conditions are never returned, so none can be evaluated.
+func (a AdminAuthorizer) EvaluateConditions(
+	_ context.Context,
+	_ auth.ConditionsAwareDecision,
+	_ auth.ConditionsData,
+) (auth.Decision, string, error) {
+	return auth.DecisionDeny, "", auth.ErrorConditionEvaluationNotSupported
+}

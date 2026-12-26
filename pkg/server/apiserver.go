@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
+	libkapiapiserver "github.com/kommodity-io/kommodity/pkg/libkapi/apiserver"
 	libkapiauth "github.com/kommodity-io/kommodity/pkg/libkapi/auth"
-	generatedopenapi "github.com/kommodity-io/kommodity/pkg/openapi"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/apiserver/pkg/endpoints/discovery/aggregated"
@@ -18,17 +18,16 @@ import (
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/apiserver/pkg/server/options"
 	apiserverstorage "k8s.io/apiserver/pkg/server/storage"
+	componentbaseversion "k8s.io/apiserver/pkg/util/compatibility"
 	"k8s.io/apiserver/pkg/util/feature"
 	clientgoinformers "k8s.io/client-go/informers"
 	clientgoclientset "k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
-	componentbaseversion "k8s.io/component-base/version"
 )
 
 //nolint:funlen // No complexity and readability is fine.
 func setupAPIServerConfig(ctx context.Context,
 	cfg *config.KommodityConfig,
-	openAPISpec *generatedopenapi.Spec,
 	scheme *runtime.Scheme,
 	codecs serializer.CodecFactory) (*genericapiserver.RecommendedConfig, *signingKeyProvider, error) {
 	genericServerConfig := genericapiserver.NewRecommendedConfig(codecs)
@@ -38,7 +37,7 @@ func setupAPIServerConfig(ctx context.Context,
 	genericServerConfig.AggregatedDiscoveryGroupManager = aggregated.NewResourceManager("apis")
 	genericServerConfig.EffectiveVersion = componentbaseversion.DefaultBuildEffectiveVersion()
 	genericServerConfig.OpenAPIV3Config = genericapiserver.DefaultOpenAPIV3Config(
-		openAPISpec.GetOpenAPIDefinitions,
+		libkapiapiserver.MergedOpenAPIDefinitions,
 		openapi.NewDefinitionNamer(scheme),
 	)
 

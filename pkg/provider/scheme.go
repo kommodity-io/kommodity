@@ -7,30 +7,40 @@ import (
     "k8s.io/apimachinery/pkg/runtime/schema"
 
 	scheme_1 "sigs.k8s.io/cluster-api/test/infrastructure/docker/api/v1beta1"
-	scheme_2 "sigs.k8s.io/cluster-api/api/v1beta1"
-	scheme_3 "sigs.k8s.io/cluster-api/api/addons/v1beta1"
-	scheme_4 "sigs.k8s.io/cluster-api/exp/api/v1beta1"
-	scheme_5 "sigs.k8s.io/cluster-api/exp/runtime/api/v1alpha1"
-	scheme_6 "github.com/siderolabs/cluster-api-bootstrap-provider-talos/api/v1alpha2"
-	scheme_7 "github.com/siderolabs/cluster-api-bootstrap-provider-talos/api/v1alpha3"
-	scheme_8 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
-	scheme_9 "github.com/scaleway/cluster-api-provider-scaleway/api/v1alpha1"
-	scheme_10 "sigs.k8s.io/cluster-api-provider-azure/api/v1alpha1"
-	scheme_11 "sigs.k8s.io/cluster-api-provider-azure/api/v1beta1"
-	scheme_12 "sigs.k8s.io/cluster-api-provider-azure/exp/api/v1beta1"
-	scheme_13 "github.com/Azure/azure-service-operator/v2/api/resources/v1api20200601"
-	scheme_14 "github.com/Azure/azure-service-operator/v2/api/resources/v1api20200601/storage"
-	scheme_15 "github.com/Azure/azure-service-operator/v2/api/network/v1api20201101"
-	scheme_16 "github.com/Azure/azure-service-operator/v2/api/network/v1api20201101/storage"
-	scheme_17 "github.com/Azure/azure-service-operator/v2/api/network/v1api20220701"
-	scheme_18 "github.com/Azure/azure-service-operator/v2/api/network/v1api20220701/storage"
-	scheme_19 "github.com/Azure/azure-service-operator/v2/api/network/v1api20240301"
-	scheme_20 "github.com/Azure/azure-service-operator/v2/api/network/v1api20240301/storage"
-	scheme_21 "github.com/kommodity-io/cluster-api-provider-bringyourowntalos/api/v1alpha1"
-	scheme_22 "sigs.k8s.io/cluster-api-provider-kubevirt/api/v1alpha1"
-	scheme_23 "kubevirt.io/api/core/v1"
-	scheme_24 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
-	scheme_25 "github.com/syself/cluster-api-provider-hetzner/api/v1beta1"
+	scheme_2 "sigs.k8s.io/cluster-api/test/infrastructure/docker/api/v1beta2"
+	scheme_3 "sigs.k8s.io/cluster-api/api/core/v1beta1"
+	scheme_4 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	scheme_5 "sigs.k8s.io/cluster-api/api/addons/v1beta1"
+	scheme_6 "sigs.k8s.io/cluster-api/api/addons/v1beta2"
+	scheme_7 "sigs.k8s.io/cluster-api/api/ipam/v1alpha1"
+	scheme_8 "sigs.k8s.io/cluster-api/api/ipam/v1beta1"
+	scheme_9 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
+	scheme_10 "sigs.k8s.io/cluster-api/api/runtime/v1alpha1"
+	scheme_11 "sigs.k8s.io/cluster-api/api/runtime/v1beta2"
+	scheme_12 "github.com/siderolabs/cluster-api-bootstrap-provider-talos/api/v1alpha3"
+	scheme_13 "github.com/siderolabs/cluster-api-bootstrap-provider-talos/api/v1beta1"
+	scheme_14 "github.com/siderolabs/cluster-api-bootstrap-provider-talos/api/v1beta2"
+	scheme_15 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1alpha3"
+	scheme_16 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1beta1"
+	scheme_17 "github.com/siderolabs/cluster-api-control-plane-provider-talos/api/v1beta2"
+	scheme_18 "github.com/scaleway/cluster-api-provider-scaleway/api/v1alpha1"
+	scheme_19 "github.com/scaleway/cluster-api-provider-scaleway/api/v1alpha2"
+	scheme_20 "sigs.k8s.io/cluster-api-provider-azure/api/v1alpha1"
+	scheme_21 "sigs.k8s.io/cluster-api-provider-azure/api/v1beta1"
+	scheme_22 "sigs.k8s.io/cluster-api-provider-azure/exp/api/v1beta1"
+	scheme_23 "github.com/Azure/azure-service-operator/v2/api/resources/v1api20200601"
+	scheme_24 "github.com/Azure/azure-service-operator/v2/api/resources/v1api20200601/storage"
+	scheme_25 "github.com/Azure/azure-service-operator/v2/api/network/v1api20201101"
+	scheme_26 "github.com/Azure/azure-service-operator/v2/api/network/v1api20201101/storage"
+	scheme_27 "github.com/Azure/azure-service-operator/v2/api/network/v1api20220701"
+	scheme_28 "github.com/Azure/azure-service-operator/v2/api/network/v1api20220701/storage"
+	scheme_29 "github.com/Azure/azure-service-operator/v2/api/network/v1api20240301"
+	scheme_30 "github.com/Azure/azure-service-operator/v2/api/network/v1api20240301/storage"
+	scheme_31 "github.com/kommodity-io/cluster-api-provider-bringyourowntalos/api/v1alpha1"
+	scheme_32 "sigs.k8s.io/cluster-api-provider-kubevirt/api/v1alpha1"
+	scheme_33 "kubevirt.io/api/core/v1"
+	scheme_34 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
+	scheme_35 "github.com/syself/cluster-api-provider-hetzner/api/v1beta1"
 )
 
 func addAllProvidersToScheme(scheme *runtime.Scheme) error {
@@ -60,6 +70,16 @@ func addAllProvidersToScheme(scheme *runtime.Scheme) error {
 	if err = scheme_23.AddToScheme(scheme); err != nil { return err }
 	if err = scheme_24.AddToScheme(scheme); err != nil { return err }
 	if err = scheme_25.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_26.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_27.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_28.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_29.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_30.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_31.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_32.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_33.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_34.AddToScheme(scheme); err != nil { return err }
+	if err = scheme_35.AddToScheme(scheme); err != nil { return err }
     return nil
 }
 
@@ -90,5 +110,15 @@ func GetProviderGroupKindVersions() []schema.GroupVersion {
 		scheme_23.GroupVersion,
 		scheme_24.GroupVersion,
 		scheme_25.GroupVersion,
+		scheme_26.GroupVersion,
+		scheme_27.GroupVersion,
+		scheme_28.GroupVersion,
+		scheme_29.GroupVersion,
+		scheme_30.GroupVersion,
+		scheme_31.GroupVersion,
+		scheme_32.GroupVersion,
+		scheme_33.GroupVersion,
+		scheme_34.GroupVersion,
+		scheme_35.GroupVersion,
   }
 }

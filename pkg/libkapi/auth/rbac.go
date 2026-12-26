@@ -82,7 +82,15 @@ func WithRBACAuthorizer(rbacCfg RBACAuthorizerConfig) Option {
 		rbacAuthorizer := upstreamrbac.New(source, source, source, source)
 		adminAuthorizer := &AdminAuthorizer{Groups: groups}
 
-		cfg.authorizer = union.New(rbacAuthorizer, adminAuthorizer)
+		authorizer, err := union.New(
+			union.NamedAuthorizer{AuthorizerName: "rbac", Authorizer: rbacAuthorizer},
+			union.NamedAuthorizer{AuthorizerName: "admin", Authorizer: adminAuthorizer},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to build authorizer union: %w", err)
+		}
+
+		cfg.authorizer = authorizer
 		cfg.rbacListerSource = source
 
 		return nil

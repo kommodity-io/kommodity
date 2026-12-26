@@ -44,7 +44,7 @@ func (*REST) ShortNames() []string {
 func NewEndpointsREST(storageConfig storagebackend.Config, scheme runtime.Scheme) (rest.Storage, error) {
 	store, _, err := factory.Create(
 		*storageConfig.ForResource(corev1.Resource(endpointResource)),
-		func() runtime.Object { return &corev1.Endpoints{} },
+		func() runtime.Object { return &corev1.Endpoints{} }, //nolint:staticcheck // Still served.
 		func() runtime.Object { return &corev1.EndpointsList{} },
 		"/"+endpointResource,
 	)
@@ -63,7 +63,7 @@ func NewEndpointsREST(storageConfig storagebackend.Config, scheme runtime.Scheme
 	}
 
 	restStore := &genericregistry.Store{
-		NewFunc:       func() runtime.Object { return &corev1.Endpoints{} },
+		NewFunc:       func() runtime.Object { return &corev1.Endpoints{} }, //nolint:staticcheck // Still served.
 		NewListFunc:   func() runtime.Object { return &corev1.EndpointsList{} },
 		PredicateFunc: storage.PredicateFunc(GetAttrs),
 		KeyRootFunc: func(ctx context.Context) string {
@@ -84,7 +84,7 @@ func NewEndpointsREST(storageConfig storagebackend.Config, scheme runtime.Scheme
 
 // GetAttrs returns labels and fields for a Endpoint object.
 func GetAttrs(obj runtime.Object) (labels.Set, fields.Set, error) {
-	endpoint, ok := obj.(*corev1.Endpoints)
+	endpoint, ok := obj.(*corev1.Endpoints) //nolint:staticcheck // Still served.
 	if !ok {
 		return nil, nil, storage.ErrObjectIsNotAnEndpoint
 	}
@@ -93,13 +93,13 @@ func GetAttrs(obj runtime.Object) (labels.Set, fields.Set, error) {
 }
 
 // SelectableFields returns a field set that can be used for filter selection.
-func SelectableFields(obj *corev1.Endpoints) fields.Set {
+func SelectableFields(obj *corev1.Endpoints) fields.Set { //nolint:staticcheck // Still served.
 	return generic.ObjectMetaFieldsSet(&obj.ObjectMeta, true)
 }
 
 // ObjectNameFunc returns the name of the object.
 func ObjectNameFunc(obj runtime.Object) (string, error) {
-	endpoint, ok := obj.(*corev1.Endpoints)
+	endpoint, ok := obj.(*corev1.Endpoints) //nolint:staticcheck // Still served.
 	if !ok {
 		return "", storage.ErrObjectIsNotAnEndpoint
 	}
@@ -136,7 +136,7 @@ func (endpointsStrategy) PrepareForCreate(_ context.Context, _ runtime.Object) {
 
 // WarningsOnCreate returns warnings for create operations.
 func (endpointsStrategy) WarningsOnCreate(_ context.Context, obj runtime.Object) []string {
-	endpoint, ok := obj.(*corev1.Endpoints)
+	endpoint, ok := obj.(*corev1.Endpoints) //nolint:staticcheck // Still served.
 	if !ok {
 		return []string{storage.ExpectedGot(storage.ErrObjectIsNotAnEndpoint, obj)}
 	}
@@ -150,7 +150,7 @@ func (endpointsStrategy) PrepareForUpdate(_ context.Context, _, _ runtime.Object
 
 // WarningsOnUpdate returns warnings for update operations.
 func (endpointsStrategy) WarningsOnUpdate(_ context.Context, _, obj runtime.Object) []string {
-	endpoint, ok := obj.(*corev1.Endpoints)
+	endpoint, ok := obj.(*corev1.Endpoints) //nolint:staticcheck // Still served.
 	if !ok {
 		return []string{storage.ExpectedGot(storage.ErrObjectIsNotAnEndpoint, obj)}
 	}
@@ -163,7 +163,7 @@ func (endpointsStrategy) PrepareForDelete(_ context.Context, _ runtime.Object) {
 
 // Validate validates new objects.
 func (endpointsStrategy) Validate(_ context.Context, obj runtime.Object) field.ErrorList {
-	endpointObject, ok := obj.(*corev1.Endpoints)
+	endpointObject, ok := obj.(*corev1.Endpoints) //nolint:staticcheck // Still served.
 	if !ok {
 		return field.ErrorList{field.Invalid(
 			field.NewPath("object"), obj,
@@ -179,14 +179,14 @@ func (endpointsStrategy) Validate(_ context.Context, obj runtime.Object) field.E
 
 // ValidateUpdate validates updated objects.
 func (endpointsStrategy) ValidateUpdate(_ context.Context, obj, old runtime.Object) field.ErrorList {
-	endpointObject, success := obj.(*corev1.Endpoints)
+	endpointObject, success := obj.(*corev1.Endpoints) //nolint:staticcheck // Still served.
 	if !success {
 		return field.ErrorList{field.Invalid(
 			field.NewPath("object"), obj,
 			storage.ErrObjectIsNotAnEndpoint.Error())}
 	}
 
-	oldendpointObject, success := old.(*corev1.Endpoints)
+	oldendpointObject, success := old.(*corev1.Endpoints) //nolint:staticcheck // Still served.
 	if !success {
 		return field.ErrorList{field.Invalid(
 			field.NewPath("object"), old,
@@ -204,16 +204,16 @@ func (endpointsStrategy) ValidateUpdate(_ context.Context, obj, old runtime.Obje
 func (endpointsStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowCreateOnUpdate determines if create is allowed on update.
-func (endpointsStrategy) AllowCreateOnUpdate() bool {
+func (endpointsStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return true
 }
 
 // AllowUnconditionalUpdate determines if update can ignore resource version.
-func (endpointsStrategy) AllowUnconditionalUpdate() bool {
+func (endpointsStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }
 
-func endpointsWarnings(endpoints *corev1.Endpoints) []string {
+func endpointsWarnings(endpoints *corev1.Endpoints) []string { //nolint:staticcheck // Still served.
 	// Save time by not checking for bad IPs if the request is coming from the
 	// Endpoints controller, since we know it fixes up any invalid IPs from its input
 	// data when outputting the Endpoints. (The "managed-by" label is new, so this

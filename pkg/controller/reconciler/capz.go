@@ -89,7 +89,7 @@ func setupAzureClusterWithManager(
 	credCache azure.CredentialCache,
 	timeouts capz_reconciler.Timeouts,
 ) error {
-	recorder := manager.GetEventRecorderFor(azureClusterRecorderName)
+	recorder := manager.GetEventRecorderFor(azureClusterRecorderName) //nolint:staticcheck // CAPZ needs this type.
 
 	err := controllers.NewAzureClusterReconciler(
 		manager.GetClient(),
@@ -112,7 +112,7 @@ func setupAzureMachineWithManager(
 	credCache azure.CredentialCache,
 	timeouts capz_reconciler.Timeouts,
 ) error {
-	recorder := manager.GetEventRecorderFor(azureMachineRecorderName)
+	recorder := manager.GetEventRecorderFor(azureMachineRecorderName) //nolint:staticcheck // CAPZ needs this type.
 
 	err := controllers.NewAzureMachineReconciler(
 		manager.GetClient(),

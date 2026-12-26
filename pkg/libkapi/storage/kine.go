@@ -38,6 +38,7 @@ const (
 	kineCompactMinRetain      = 1000
 	kineCompactBatchSize      = 1000
 	kinePollBatchSize         = 500
+	kineDatastorePollInterval = time.Second // required since kine v0.17: zero breaks every watch
 )
 
 // Readiness probe constants. endpoint.Listen returns the unix-socket
@@ -122,6 +123,7 @@ func startKine(ctx context.Context,
 		CompactMinRetain:      kineCompactMinRetain,
 		CompactBatchSize:      kineCompactBatchSize,
 		PollBatchSize:         kinePollBatchSize,
+		PollInterval:          kineDatastorePollInterval,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to start embedded kine endpoint: %w", err)

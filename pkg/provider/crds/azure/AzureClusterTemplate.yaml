@@ -4,7 +4,7 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     cert-manager.io/inject-ca-from: capz-system/capz-serving-cert
-    controller-gen.kubebuilder.io/version: v0.16.1
+    controller-gen.kubebuilder.io/version: v0.23.0
   labels:
     cluster.x-k8s.io/provider: infrastructure-azure
     cluster.x-k8s.io/v1beta1: v1beta1
@@ -77,6 +77,7 @@ spec:
                             - GermanCloud: "AzureGermanCloud"
                             - PublicCloud: "AzurePublicCloud"
                             - USGovernmentCloud: "AzureUSGovernmentCloud"
+                            - USSecCloud: "AzureUSSecCloud"
 
                             Note that values other than the default must also be accompanied by corresponding changes to the
                             aso-controller-settings Secret to configure ASO to refer to the non-Public cloud. ASO currently does
@@ -87,6 +88,10 @@ spec:
                             - AZURE_RESOURCE_MANAGER_AUDIENCE
 
                             See the [ASO docs] for more details.
+
+                            When set to "AzureUSSecCloud", the AZURE_ENVIRONMENT_FILEPATH environment
+                            variable must be set on the controller, pointing to a JSON file containing
+                            the dynamically-discovered cloud endpoints for the air-gapped environment.
 
                             [ASO docs]: https://azure.github.io/azure-service-operator/guide/aso-controller-settings-options/
                           type: string
@@ -201,6 +206,7 @@ spec:
                                                 type: string
                                               description:
                                                 description: A description for this rule. Restricted to 140 chars.
+                                                maxLength: 140
                                                 type: string
                                               destination:
                                                 description: Destination is the destination address prefix. CIDR or destination IP range. Asterix '*' can also be used to match all source IPs. Default tags such as 'VirtualNetwork', 'AzureLoadBalancer' and 'Internet' can also be used.
@@ -241,7 +247,6 @@ spec:
                                                   type: string
                                                 type: array
                                             required:
-                                              - description
                                               - direction
                                               - name
                                               - protocol
@@ -629,6 +634,7 @@ spec:
                                               type: string
                                             description:
                                               description: A description for this rule. Restricted to 140 chars.
+                                              maxLength: 140
                                               type: string
                                             destination:
                                               description: Destination is the destination address prefix. CIDR or destination IP range. Asterix '*' can also be used to match all source IPs. Default tags such as 'VirtualNetwork', 'AzureLoadBalancer' and 'Internet' can also be used.
@@ -669,7 +675,6 @@ spec:
                                                 type: string
                                               type: array
                                           required:
-                                            - description
                                             - direction
                                             - name
                                             - protocol

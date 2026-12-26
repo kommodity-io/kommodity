@@ -82,7 +82,7 @@ func setupKubevirtMachineWithManager(
 		InfraCluster:    infracluster.New(manager.GetClient(), noCachedClient),
 		WorkloadCluster: workloadcluster.New(manager.GetClient()),
 		MachineFactory:  kubevirt.DefaultMachineFactory{},
-	}).SetupWithManager(ctx, manager, options)
+	}).SetupWithManager(ctx, manager, options, zapr.NewLogger(logging.FromContext(ctx)))
 	if err != nil {
 		return fmt.Errorf("failed to setup kubevirt machine: %w", err)
 	}

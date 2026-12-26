@@ -4,12 +4,10 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     cert-manager.io/inject-ca-from: cabpt-system/cabpt-serving-cert
-    controller-gen.kubebuilder.io/version: v0.17.0
+    controller-gen.kubebuilder.io/version: v0.21.0
   labels:
     cluster.x-k8s.io/provider: bootstrap-talos
-    cluster.x-k8s.io/v1alpha3: v1alpha3
-    cluster.x-k8s.io/v1alpha4: v1alpha3
-    cluster.x-k8s.io/v1beta1: v1alpha3
+    cluster.x-k8s.io/v1beta2: v1beta1_v1beta2
   name: talosconfigtemplates.bootstrap.cluster.x-k8s.io
 spec:
   conversion:
@@ -33,55 +31,13 @@ spec:
     singular: talosconfigtemplate
   scope: Namespaced
   versions:
-    - name: v1alpha2
-      schema:
-        openAPIV3Schema:
-          description: TalosConfigTemplate is the Schema for the talosconfigtemplates API
-          properties:
-            apiVersion:
-              description: |-
-                APIVersion defines the versioned schema of this representation of an object.
-                Servers should convert recognized schemas to the latest internal value, and
-                may reject unrecognized values.
-                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-              type: string
-            kind:
-              description: |-
-                Kind is a string value representing the REST resource this object represents.
-                Servers may infer this from the endpoint the client submits requests to.
-                Cannot be updated.
-                In CamelCase.
-                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-              type: string
-            metadata:
-              type: object
-            spec:
-              description: TalosConfigTemplateSpec defines the desired state of TalosConfigTemplate
-              properties:
-                template:
-                  description: TalosConfigTemplateResource defines the Template structure
-                  properties:
-                    spec:
-                      description: TalosConfigSpec defines the desired state of TalosConfig
-                      properties:
-                        data:
-                          type: string
-                        generateType:
-                          type: string
-                      required:
-                        - generateType
-                      type: object
-                  type: object
-              required:
-                - template
-              type: object
-          type: object
-      served: true
-      storage: false
     - name: v1alpha3
       schema:
         openAPIV3Schema:
-          description: TalosConfigTemplate is the Schema for the talosconfigtemplates API
+          description: |-
+            TalosConfigTemplate is the Schema for the talosconfigtemplates API
+
+            The version is no longer served; see TalosConfig.
           properties:
             apiVersion:
               description: |-
@@ -155,6 +111,412 @@ spec:
               type: object
           type: object
       served: true
+      storage: false
+    - additionalPrinterColumns:
+        - description: Name of the ClusterClass owning this template
+          jsonPath: .metadata.ownerReferences[?(@.kind=="ClusterClass")].name
+          name: ClusterClass
+          type: string
+        - description: Name of the Cluster owning this template
+          jsonPath: .metadata.ownerReferences[?(@.kind=="Cluster")].name
+          name: Cluster
+          type: string
+        - description: Time duration since creation of TalosConfigTemplate
+          jsonPath: .metadata.creationTimestamp
+          name: Age
+          type: date
+      name: v1beta1
+      schema:
+        openAPIV3Schema:
+          description: TalosConfigTemplate is the Schema for the talosconfigtemplates API
+          properties:
+            apiVersion:
+              description: |-
+                APIVersion defines the versioned schema of this representation of an object.
+                Servers should convert recognized schemas to the latest internal value, and
+                may reject unrecognized values.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+            kind:
+              description: |-
+                Kind is a string value representing the REST resource this object represents.
+                Servers may infer this from the endpoint the client submits requests to.
+                Cannot be updated.
+                In CamelCase.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+            metadata:
+              type: object
+            spec:
+              description: TalosConfigTemplateSpec defines the desired state of TalosConfigTemplate
+              properties:
+                template:
+                  description: TalosConfigTemplateResource defines the Template structure
+                  properties:
+                    metadata:
+                      description: |-
+                        ObjectMeta is the standard object's metadata applied to the TalosConfigs generated from
+                        this template. Only labels and annotations are carried over.
+                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/metadata/
+                      minProperties: 1
+                      properties:
+                        annotations:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            annotations is an unstructured key value map stored with a resource that may be
+                            set by external tools to store and retrieve arbitrary metadata. They are not
+                            queryable and should be preserved when modifying objects.
+                            More info: http://kubernetes.io/docs/user-guide/annotations
+                          type: object
+                        labels:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            labels is a map of string keys and values that can be used to organize and categorize
+                            (scope and select) objects. May match selectors of replication controllers
+                            and services.
+                            More info: http://kubernetes.io/docs/user-guide/labels
+                          type: object
+                      type: object
+                    spec:
+                      description: TalosConfigSpec defines the desired state of TalosConfig
+                      properties:
+                        configPatches:
+                          description: RFC6902 JSON patches to apply to machine configuration.
+                          items:
+                            properties:
+                              op:
+                                type: string
+                              path:
+                                type: string
+                              value:
+                                x-kubernetes-preserve-unknown-fields: true
+                            required:
+                              - op
+                              - path
+                            type: object
+                          type: array
+                        data:
+                          description: Machine configuration in case generateType=none.
+                          type: string
+                        generateType:
+                          description: |-
+                            Talos machine configuration type to generate: Supported values are:
+                            controlplane, worker, init (deprecated), none (configuration must be then provided in data field).
+                          enum:
+                            - controlplane
+                            - worker
+                            - init
+                            - none
+                          type: string
+                        hostname:
+                          description: Set hostname in the machine configuration to some value.
+                          properties:
+                            source:
+                              description: |-
+                                Source of the hostname.
+
+                                Allowed values:
+                                "MachineName" (use linked Machine's Name).
+                                "InfrastructureName" (use linked Machine's infrastructure's name).
+                              type: string
+                          type: object
+                        imageFactory:
+                          description: |-
+                            ImageFactory declares the Talos Image Factory schematic the machine installs and
+                            upgrades with. When set, CABPT registers the schematic with the Factory and renders
+                            machine.install.image as <factory>/metal-installer/<schematic>:<version>.
+                          properties:
+                            bootloader:
+                              description: Bootloader selects the bootloader of the disk image; the Factory default when empty.
+                              enum:
+                                - auto
+                                - dual-boot
+                                - grub
+                                - sd-boot
+                              type: string
+                            extensions:
+                              description: |-
+                                Extensions are official system extension names, e.g. siderolabs/nvme-cli. The
+                                Factory picks the extension versions matching the Talos version.
+                              items:
+                                type: string
+                              type: array
+                            extraKernelArgs:
+                              description: ExtraKernelArgs are baked into the images the Factory builds from the schematic.
+                              items:
+                                type: string
+                              type: array
+                            overlay:
+                              description: Overlay selects a single-board-computer overlay.
+                              properties:
+                                image:
+                                  description: Image is the overlay container image, e.g. ghcr.io/siderolabs/sbc-raspberrypi.
+                                  minLength: 1
+                                  type: string
+                                name:
+                                  description: Name is the overlay name, e.g. rpi_generic.
+                                  minLength: 1
+                                  type: string
+                              required:
+                                - image
+                                - name
+                              type: object
+                          type: object
+                        resetOnDelete:
+                          description: |-
+                            ResetOnDelete makes CABPT wipe a worker Machine's Talos configuration and data (the
+                            STATE and EPHEMERAL partitions) and shut it down when the Machine is deleted, after
+                            Cluster API has drained it and before its infrastructure is deleted. The installed
+                            image and the META partition stay, so an infrastructure provider that supports it can
+                            power the same hardware on for a later Machine instead of installing it again: Talos
+                            boots from disk, finds no configuration and fetches the new Machine's.
+
+                            It needs spec.imageFactory, which tells CABPT the image on the disk, and is ignored
+                            for control plane Machines and MachinePools. A node that cannot be reset within a few
+                            minutes is deleted as it would be without this.
+                          type: boolean
+                        restrictJoin:
+                          description: |-
+                            RestrictJoin ties the machine's right to join Kubernetes to its owner in Cluster API.
+
+                            The rendered configuration makes the kubelet register its Node with the label
+                            bootstrap.cluster.x-k8s.io/talos-join-id set to the UID of the owning Machine (or
+                            MachinePool). CABPT keeps an allowlist of the join IDs of living owners in the workload
+                            cluster, and a ValidatingAdmissionPolicy there refuses a kubelet that registers a Node
+                            with any other ID, so a disk left over from a deleted Machine cannot come back.
+
+                            A worker owned by a Machine also gets a Kubernetes bootstrap token of its own in place
+                            of the cluster-wide one. The token only exists in the workload cluster while the Machine
+                            lives and its Node is not ready.
+
+                            The policy only refuses registrations once every Machine of the cluster is covered,
+                            either by this field or by an existing Node; until then it warns.
+                          type: boolean
+                        strategicPatches:
+                          description: Talos Linux machine configuration strategic merge patch list.
+                          items:
+                            type: string
+                          type: array
+                        talosVersion:
+                          description: |-
+                            Version of Talos to generate machine configuration for, i.e. v1.0 (patch version may be omitted).
+                            Defaults to the latest supported version if unspecified.
+                            It is recommended to set this field explicitly to avoid unexpected issues during provider upgrades.
+                          type: string
+                      required:
+                        - generateType
+                      type: object
+                  type: object
+              required:
+                - template
+              type: object
+          type: object
+      served: true
+      storage: false
+      subresources: {}
+    - additionalPrinterColumns:
+        - description: Name of the ClusterClass owning this template
+          jsonPath: .metadata.ownerReferences[?(@.kind=="ClusterClass")].name
+          name: ClusterClass
+          type: string
+        - description: Name of the Cluster owning this template
+          jsonPath: .metadata.ownerReferences[?(@.kind=="Cluster")].name
+          name: Cluster
+          type: string
+        - description: Time duration since creation of TalosConfigTemplate
+          jsonPath: .metadata.creationTimestamp
+          name: Age
+          type: date
+      name: v1beta2
+      schema:
+        openAPIV3Schema:
+          description: TalosConfigTemplate is the Schema for the talosconfigtemplates API
+          properties:
+            apiVersion:
+              description: |-
+                APIVersion defines the versioned schema of this representation of an object.
+                Servers should convert recognized schemas to the latest internal value, and
+                may reject unrecognized values.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+            kind:
+              description: |-
+                Kind is a string value representing the REST resource this object represents.
+                Servers may infer this from the endpoint the client submits requests to.
+                Cannot be updated.
+                In CamelCase.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+            metadata:
+              type: object
+            spec:
+              description: TalosConfigTemplateSpec defines the desired state of TalosConfigTemplate
+              properties:
+                template:
+                  description: TalosConfigTemplateResource defines the Template structure
+                  properties:
+                    metadata:
+                      description: |-
+                        ObjectMeta is the standard object's metadata applied to the TalosConfigs generated from
+                        this template. Only labels and annotations are carried over.
+                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/metadata/
+                      minProperties: 1
+                      properties:
+                        annotations:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            annotations is an unstructured key value map stored with a resource that may be
+                            set by external tools to store and retrieve arbitrary metadata. They are not
+                            queryable and should be preserved when modifying objects.
+                            More info: http://kubernetes.io/docs/user-guide/annotations
+                          type: object
+                        labels:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            labels is a map of string keys and values that can be used to organize and categorize
+                            (scope and select) objects. May match selectors of replication controllers
+                            and services.
+                            More info: http://kubernetes.io/docs/user-guide/labels
+                          type: object
+                      type: object
+                    spec:
+                      description: TalosConfigSpec defines the desired state of TalosConfig
+                      properties:
+                        configPatches:
+                          description: RFC6902 JSON patches to apply to machine configuration.
+                          items:
+                            properties:
+                              op:
+                                type: string
+                              path:
+                                type: string
+                              value:
+                                x-kubernetes-preserve-unknown-fields: true
+                            required:
+                              - op
+                              - path
+                            type: object
+                          type: array
+                        data:
+                          description: Machine configuration in case generateType=none.
+                          type: string
+                        generateType:
+                          description: |-
+                            Talos machine configuration type to generate: Supported values are:
+                            controlplane, worker, init (deprecated), none (configuration must be then provided in data field).
+                          enum:
+                            - controlplane
+                            - worker
+                            - init
+                            - none
+                          type: string
+                        hostname:
+                          description: Set hostname in the machine configuration to some value.
+                          properties:
+                            source:
+                              description: |-
+                                Source of the hostname.
+
+                                Allowed values:
+                                "MachineName" (use linked Machine's Name).
+                                "InfrastructureName" (use linked Machine's infrastructure's name).
+                              type: string
+                          type: object
+                        imageFactory:
+                          description: |-
+                            ImageFactory declares the Talos Image Factory schematic the machine installs and
+                            upgrades with. When set, CABPT registers the schematic with the Factory and renders
+                            machine.install.image as <factory>/metal-installer/<schematic>:<version>.
+                          properties:
+                            bootloader:
+                              description: Bootloader selects the bootloader of the disk image; the Factory default when empty.
+                              enum:
+                                - auto
+                                - dual-boot
+                                - grub
+                                - sd-boot
+                              type: string
+                            extensions:
+                              description: |-
+                                Extensions are official system extension names, e.g. siderolabs/nvme-cli. The
+                                Factory picks the extension versions matching the Talos version.
+                              items:
+                                type: string
+                              type: array
+                            extraKernelArgs:
+                              description: ExtraKernelArgs are baked into the images the Factory builds from the schematic.
+                              items:
+                                type: string
+                              type: array
+                            overlay:
+                              description: Overlay selects a single-board-computer overlay.
+                              properties:
+                                image:
+                                  description: Image is the overlay container image, e.g. ghcr.io/siderolabs/sbc-raspberrypi.
+                                  minLength: 1
+                                  type: string
+                                name:
+                                  description: Name is the overlay name, e.g. rpi_generic.
+                                  minLength: 1
+                                  type: string
+                              required:
+                                - image
+                                - name
+                              type: object
+                          type: object
+                        resetOnDelete:
+                          description: |-
+                            ResetOnDelete makes CABPT wipe a worker Machine's Talos configuration and data (the
+                            STATE and EPHEMERAL partitions) and shut it down when the Machine is deleted, after
+                            Cluster API has drained it and before its infrastructure is deleted. The installed
+                            image and the META partition stay, so an infrastructure provider that supports it can
+                            power the same hardware on for a later Machine instead of installing it again: Talos
+                            boots from disk, finds no configuration and fetches the new Machine's.
+
+                            It needs spec.imageFactory, which tells CABPT the image on the disk, and is ignored
+                            for control plane Machines and MachinePools. A node that cannot be reset within a few
+                            minutes is deleted as it would be without this.
+                          type: boolean
+                        restrictJoin:
+                          description: |-
+                            RestrictJoin ties the machine's right to join Kubernetes to its owner in Cluster API.
+
+                            The rendered configuration makes the kubelet register its Node with the label
+                            bootstrap.cluster.x-k8s.io/talos-join-id set to the UID of the owning Machine (or
+                            MachinePool). CABPT keeps an allowlist of the join IDs of living owners in the workload
+                            cluster, and a ValidatingAdmissionPolicy there refuses a kubelet that registers a Node
+                            with any other ID, so a disk left over from a deleted Machine cannot come back.
+
+                            A worker owned by a Machine also gets a Kubernetes bootstrap token of its own in place
+                            of the cluster-wide one. The token only exists in the workload cluster while the Machine
+                            lives and its Node is not ready.
+
+                            The policy only refuses registrations once every Machine of the cluster is covered,
+                            either by this field or by an existing Node; until then it warns.
+                          type: boolean
+                        strategicPatches:
+                          description: Talos Linux machine configuration strategic merge patch list.
+                          items:
+                            type: string
+                          type: array
+                        talosVersion:
+                          description: |-
+                            Version of Talos to generate machine configuration for, i.e. v1.0 (patch version may be omitted).
+                            Defaults to the latest supported version if unspecified.
+                            It is recommended to set this field explicitly to avoid unexpected issues during provider upgrades.
+                          type: string
+                      required:
+                        - generateType
+                      type: object
+                  type: object
+              required:
+                - template
+              type: object
+          type: object
+      served: true
       storage: true
-      subresources:
-        status: {}
+      subresources: {}

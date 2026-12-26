@@ -16,6 +16,9 @@ linters:
     # Deprecated, replaced by gomodguard_v2.
     - gomodguard
   exclusions:
+    paths:
+      # Copied from upstream. Kept as is so the next copy diffs cleanly.
+      - "pkg/third_party/"
     rules:
       - path: "pkg/net/"
         linters: [revive]

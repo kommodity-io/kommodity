@@ -16,9 +16,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	infrav1 "sigs.k8s.io/cluster-api-provider-azure/api/v1beta1"
 	"sigs.k8s.io/cluster-api-provider-azure/azure/scope"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/annotations"
 	"sigs.k8s.io/cluster-api/util/predicates"
@@ -468,7 +469,7 @@ func (r *AzureLBProbeFixer) clusterPaused(
 		return false, fmt.Errorf("getting owner of AzureCluster %s: %w", client.ObjectKeyFromObject(azureCluster), err)
 	}
 
-	if owner != nil && owner.Spec.Paused {
+	if owner != nil && ptr.Deref(owner.Spec.Paused, false) {
 		return true, nil
 	}
 
@@ -505,7 +506,7 @@ func (r *AzureLBProbeFixer) clustersForIdentitySecret(
 		azureCluster := &infrav1.AzureCluster{}
 
 		err := r.Get(ctx, types.NamespacedName{
-			Namespace: cluster.Spec.InfrastructureRef.Namespace,
+			Namespace: cluster.Namespace,
 			Name:      cluster.Spec.InfrastructureRef.Name,
 		}, azureCluster)
 		if err != nil {

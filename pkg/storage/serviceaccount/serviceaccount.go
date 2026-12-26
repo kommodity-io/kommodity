@@ -144,7 +144,7 @@ func (serviceAccountStrategy) WarningsOnCreate(_ context.Context, obj runtime.Ob
 // Canonicalize normalizes the object after validation.
 func (serviceAccountStrategy) Canonicalize(_ runtime.Object) {}
 
-func (serviceAccountStrategy) AllowCreateOnUpdate() bool {
+func (serviceAccountStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
@@ -205,7 +205,7 @@ func (serviceAccountStrategy) WarningsOnUpdate(_ context.Context, obj, old runti
 	return warnIfHasEnforceMountableSecretsAnnotation(newServiceAccountObject, oldServiceAccountObject)
 }
 
-func (serviceAccountStrategy) AllowUnconditionalUpdate() bool {
+func (serviceAccountStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }
 

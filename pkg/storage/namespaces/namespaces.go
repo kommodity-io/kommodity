@@ -196,11 +196,11 @@ func (namespaceStrategy) ValidateUpdate(_ context.Context, obj, old runtime.Obje
 func (namespaceStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowCreateOnUpdate determines if create is allowed on update.
-func (namespaceStrategy) AllowCreateOnUpdate() bool {
+func (namespaceStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
 // AllowUnconditionalUpdate determines if update can ignore resource version.
-func (namespaceStrategy) AllowUnconditionalUpdate() bool {
+func (namespaceStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return false
 }

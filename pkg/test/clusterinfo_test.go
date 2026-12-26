@@ -130,7 +130,14 @@ func createBareCluster(t *testing.T, dyn dynamic.Interface) {
 			"name":      testInfoIntegrationName,
 			"namespace": byotNamespace,
 		},
-		"spec": map[string]any{},
+		// CAPI 1.15 rejects a Cluster without any reference. The ByotCluster does not exist.
+		"spec": map[string]any{
+			"infrastructureRef": map[string]any{
+				"apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
+				"kind":       "ByotCluster",
+				"name":       testInfoIntegrationName,
+			},
+		},
 	}}
 
 	_, err := dyn.Resource(capiClusterGVR()).Namespace(byotNamespace).

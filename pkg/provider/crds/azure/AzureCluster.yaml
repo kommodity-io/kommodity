@@ -4,7 +4,7 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     cert-manager.io/inject-ca-from: capz-system/capz-serving-cert
-    controller-gen.kubebuilder.io/version: v0.16.1
+    controller-gen.kubebuilder.io/version: v0.23.0
   labels:
     cluster.x-k8s.io/provider: infrastructure-azure
     cluster.x-k8s.io/v1beta1: v1beta1
@@ -107,6 +107,7 @@ spec:
                     - GermanCloud: "AzureGermanCloud"
                     - PublicCloud: "AzurePublicCloud"
                     - USGovernmentCloud: "AzureUSGovernmentCloud"
+                    - USSecCloud: "AzureUSSecCloud"
 
                     Note that values other than the default must also be accompanied by corresponding changes to the
                     aso-controller-settings Secret to configure ASO to refer to the non-Public cloud. ASO currently does
@@ -117,6 +118,10 @@ spec:
                     - AZURE_RESOURCE_MANAGER_AUDIENCE
 
                     See the [ASO docs] for more details.
+
+                    When set to "AzureUSSecCloud", the AZURE_ENVIRONMENT_FILEPATH environment
+                    variable must be set on the controller, pointing to a JSON file containing
+                    the dynamically-discovered cloud endpoints for the air-gapped environment.
 
                     [ASO docs]: https://azure.github.io/azure-service-operator/guide/aso-controller-settings-options/
                   type: string
@@ -215,6 +220,11 @@ spec:
                                   type: object
                                 name:
                                   type: string
+                                zones:
+                                  description: Zones mentions the list of zones the NAT gateway should be a part of.
+                                  items:
+                                    type: string
+                                  type: array
                               required:
                                 - name
                               type: object
@@ -324,6 +334,7 @@ spec:
                                         type: string
                                       description:
                                         description: A description for this rule. Restricted to 140 chars.
+                                        maxLength: 140
                                         type: string
                                       destination:
                                         description: Destination is the destination address prefix. CIDR or destination IP range. Asterix '*' can also be used to match all source IPs. Default tags such as 'VirtualNetwork', 'AzureLoadBalancer' and 'Internet' can also be used.
@@ -364,7 +375,6 @@ spec:
                                           type: string
                                         type: array
                                     required:
-                                      - description
                                       - direction
                                       - name
                                       - protocol
@@ -509,9 +519,6 @@ spec:
                       description: port is the port on which the API server is serving.
                       format: int32
                       type: integer
-                  required:
-                    - host
-                    - port
                   type: object
                 extendedLocation:
                   description: ExtendedLocation is an optional set of ExtendedLocation properties for clusters on Azure public MEC.
@@ -619,6 +626,18 @@ spec:
                     apiServerLB:
                       description: APIServerLB is the configuration for the control-plane load balancer.
                       properties:
+                        availabilityZones:
+                          description: |-
+                            AvailabilityZones is a list of availability zones for the load balancer.
+                            When specified for an internal load balancer, the frontend IP configuration
+                            will be zone-redundant across the specified zones.
+                            For public load balancers, this should be set on the associated public IP addresses instead.
+                          items:
+                            pattern: ^[1-3]$
+                            type: string
+                          maxItems: 3
+                          type: array
+                          x-kubernetes-list-type: set
                         backendPool:
                           description: BackendPool describes the backend pool of the load balancer.
                           properties:
@@ -681,6 +700,70 @@ spec:
                           type: integer
                         name:
                           type: string
+                        privateLinks:
+                          description: |-
+                            PrivateLinks to the load balancer (max 8 private links).
+                            Only supported on the API server load balancer.
+                          items:
+                            description: PrivateLink configures an Azure private link.
+                            properties:
+                              allowedSubscriptions:
+                                description: AllowedSubscriptions is a list of subscriptions from which the private link can be accessed.
+                                items:
+                                  type: string
+                                type: array
+                              autoApprovedSubscriptions:
+                                description: |-
+                                  AutoApprovedSubscriptions is a list of subscription for which the connections to private link are automatically
+                                  approved.
+                                items:
+                                  type: string
+                                type: array
+                              enableProxyProtocol:
+                                description: EnableProxyProtocol indicates whether the private link service is enabled for proxy protocol or not.
+                                type: boolean
+                              lbFrontendIPConfigNames:
+                                description: |-
+                                  LBFrontendIPConfigNames are the names of the load balancer FrontendIP to which the private link will forward
+                                  requests. The specified frontend IP configs must have the private IP set.
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                              name:
+                                description: Name of the private link.
+                                minLength: 1
+                                type: string
+                              natIPConfigurations:
+                                description: NATIPConfigurations specify up to 8 NAT IP configurations for the private link.
+                                items:
+                                  description: PrivateLinkNATIPConfiguration specifies NAT IP configuration for the private link.
+                                  properties:
+                                    allocationMethod:
+                                      description: 'AllocationMethod specifies how the private link NAT IPs are allocated: "Static" or "Dynamic".'
+                                      enum:
+                                        - Static
+                                        - Dynamic
+                                      type: string
+                                    privateIPAddress:
+                                      type: string
+                                    subnet:
+                                      description: Subnet from which the IP is allocated.
+                                      type: string
+                                  required:
+                                    - allocationMethod
+                                    - subnet
+                                  type: object
+                                maxItems: 8
+                                minItems: 1
+                                type: array
+                            required:
+                              - lbFrontendIPConfigNames
+                              - name
+                              - natIPConfigurations
+                            type: object
+                          maxItems: 8
+                          type: array
                         sku:
                           description: SKU defines an Azure load balancer SKU.
                           type: string
@@ -693,6 +776,18 @@ spec:
                         ControlPlaneOutboundLB is the configuration for the control-plane outbound load balancer.
                         This is different from APIServerLB, and is used only in private clusters (optionally) for enabling outbound traffic.
                       properties:
+                        availabilityZones:
+                          description: |-
+                            AvailabilityZones is a list of availability zones for the load balancer.
+                            When specified for an internal load balancer, the frontend IP configuration
+                            will be zone-redundant across the specified zones.
+                            For public load balancers, this should be set on the associated public IP addresses instead.
+                          items:
+                            pattern: ^[1-3]$
+                            type: string
+                          maxItems: 3
+                          type: array
+                          x-kubernetes-list-type: set
                         backendPool:
                           description: BackendPool describes the backend pool of the load balancer.
                           properties:
@@ -755,6 +850,70 @@ spec:
                           type: integer
                         name:
                           type: string
+                        privateLinks:
+                          description: |-
+                            PrivateLinks to the load balancer (max 8 private links).
+                            Only supported on the API server load balancer.
+                          items:
+                            description: PrivateLink configures an Azure private link.
+                            properties:
+                              allowedSubscriptions:
+                                description: AllowedSubscriptions is a list of subscriptions from which the private link can be accessed.
+                                items:
+                                  type: string
+                                type: array
+                              autoApprovedSubscriptions:
+                                description: |-
+                                  AutoApprovedSubscriptions is a list of subscription for which the connections to private link are automatically
+                                  approved.
+                                items:
+                                  type: string
+                                type: array
+                              enableProxyProtocol:
+                                description: EnableProxyProtocol indicates whether the private link service is enabled for proxy protocol or not.
+                                type: boolean
+                              lbFrontendIPConfigNames:
+                                description: |-
+                                  LBFrontendIPConfigNames are the names of the load balancer FrontendIP to which the private link will forward
+                                  requests. The specified frontend IP configs must have the private IP set.
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                              name:
+                                description: Name of the private link.
+                                minLength: 1
+                                type: string
+                              natIPConfigurations:
+                                description: NATIPConfigurations specify up to 8 NAT IP configurations for the private link.
+                                items:
+                                  description: PrivateLinkNATIPConfiguration specifies NAT IP configuration for the private link.
+                                  properties:
+                                    allocationMethod:
+                                      description: 'AllocationMethod specifies how the private link NAT IPs are allocated: "Static" or "Dynamic".'
+                                      enum:
+                                        - Static
+                                        - Dynamic
+                                      type: string
+                                    privateIPAddress:
+                                      type: string
+                                    subnet:
+                                      description: Subnet from which the IP is allocated.
+                                      type: string
+                                  required:
+                                    - allocationMethod
+                                    - subnet
+                                  type: object
+                                maxItems: 8
+                                minItems: 1
+                                type: array
+                            required:
+                              - lbFrontendIPConfigNames
+                              - name
+                              - natIPConfigurations
+                            type: object
+                          maxItems: 8
+                          type: array
                         sku:
                           description: SKU defines an Azure load balancer SKU.
                           type: string
@@ -765,6 +924,18 @@ spec:
                     nodeOutboundLB:
                       description: NodeOutboundLB is the configuration for the node outbound load balancer.
                       properties:
+                        availabilityZones:
+                          description: |-
+                            AvailabilityZones is a list of availability zones for the load balancer.
+                            When specified for an internal load balancer, the frontend IP configuration
+                            will be zone-redundant across the specified zones.
+                            For public load balancers, this should be set on the associated public IP addresses instead.
+                          items:
+                            pattern: ^[1-3]$
+                            type: string
+                          maxItems: 3
+                          type: array
+                          x-kubernetes-list-type: set
                         backendPool:
                           description: BackendPool describes the backend pool of the load balancer.
                           properties:
@@ -827,6 +998,70 @@ spec:
                           type: integer
                         name:
                           type: string
+                        privateLinks:
+                          description: |-
+                            PrivateLinks to the load balancer (max 8 private links).
+                            Only supported on the API server load balancer.
+                          items:
+                            description: PrivateLink configures an Azure private link.
+                            properties:
+                              allowedSubscriptions:
+                                description: AllowedSubscriptions is a list of subscriptions from which the private link can be accessed.
+                                items:
+                                  type: string
+                                type: array
+                              autoApprovedSubscriptions:
+                                description: |-
+                                  AutoApprovedSubscriptions is a list of subscription for which the connections to private link are automatically
+                                  approved.
+                                items:
+                                  type: string
+                                type: array
+                              enableProxyProtocol:
+                                description: EnableProxyProtocol indicates whether the private link service is enabled for proxy protocol or not.
+                                type: boolean
+                              lbFrontendIPConfigNames:
+                                description: |-
+                                  LBFrontendIPConfigNames are the names of the load balancer FrontendIP to which the private link will forward
+                                  requests. The specified frontend IP configs must have the private IP set.
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                              name:
+                                description: Name of the private link.
+                                minLength: 1
+                                type: string
+                              natIPConfigurations:
+                                description: NATIPConfigurations specify up to 8 NAT IP configurations for the private link.
+                                items:
+                                  description: PrivateLinkNATIPConfiguration specifies NAT IP configuration for the private link.
+                                  properties:
+                                    allocationMethod:
+                                      description: 'AllocationMethod specifies how the private link NAT IPs are allocated: "Static" or "Dynamic".'
+                                      enum:
+                                        - Static
+                                        - Dynamic
+                                      type: string
+                                    privateIPAddress:
+                                      type: string
+                                    subnet:
+                                      description: Subnet from which the IP is allocated.
+                                      type: string
+                                  required:
+                                    - allocationMethod
+                                    - subnet
+                                  type: object
+                                maxItems: 8
+                                minItems: 1
+                                type: array
+                            required:
+                              - lbFrontendIPConfigNames
+                              - name
+                              - natIPConfigurations
+                            type: object
+                          maxItems: 8
+                          type: array
                         sku:
                           description: SKU defines an Azure load balancer SKU.
                           type: string
@@ -903,6 +1138,11 @@ spec:
                                 type: object
                               name:
                                 type: string
+                              zones:
+                                description: Zones mentions the list of zones the NAT gateway should be a part of.
+                                items:
+                                  type: string
+                                type: array
                             required:
                               - name
                             type: object
@@ -1012,6 +1252,7 @@ spec:
                                       type: string
                                     description:
                                       description: A description for this rule. Restricted to 140 chars.
+                                      maxLength: 140
                                       type: string
                                     destination:
                                       description: Destination is the destination address prefix. CIDR or destination IP range. Asterix '*' can also be used to match all source IPs. Default tags such as 'VirtualNetwork', 'AzureLoadBalancer' and 'Internet' can also be used.
@@ -1052,7 +1293,6 @@ spec:
                                         type: string
                                       type: array
                                   required:
-                                    - description
                                     - direction
                                     - name
                                     - protocol

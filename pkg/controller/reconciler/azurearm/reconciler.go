@@ -109,7 +109,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		if apierrors.IsConflict(deleteErr) {
 			logger.Info("Conflict on delete; requeueing")
 
-			return ctrl.Result{Requeue: true}, nil
+			return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // Keeps the rate limited retry.
 		}
 
 		return result, deleteErr
@@ -121,7 +121,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	if requeue {
-		return ctrl.Result{Requeue: true}, nil
+		return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // Keeps the rate limited retry.
 	}
 
 	if !policy.AllowsModify() {
@@ -135,7 +135,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if normalErr != nil && apierrors.IsConflict(normalErr) {
 		logger.Info("Conflict during reconcile; requeueing")
 
-		return ctrl.Result{Requeue: true}, nil
+		return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // Keeps the rate limited retry.
 	}
 
 	return result, normalErr

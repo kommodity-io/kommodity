@@ -3,27 +3,41 @@ package webhook
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/kommodity-io/kommodity/pkg/logging"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
-	capi_webhook "sigs.k8s.io/cluster-api/webhooks"
+	capi_webhook "sigs.k8s.io/cluster-api/core/webhooks/admission"
+	"sigs.k8s.io/cluster-api/core/reconcilers/machinehealthcheck/cel"
+	"sigs.k8s.io/cluster-api/util/cache"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
+// mhcProgramCacheTTL is how long a compiled MachineHealthCheck expression is kept, as in upstream CAPI.
+const mhcProgramCacheTTL = time.Hour
+
+//nolint:funlen // Too long due to many error checks and setup steps, no real complexity here
 func setupCAPI(ctx context.Context, manager ctrl.Manager,
 	clusterCache clustercache.ClusterCache) error {
 	logger := logging.FromContext(ctx)
 
+	err := setupCAPIConverters(manager)
+	if err != nil {
+		return fmt.Errorf("failed to setup CAPI converters: %w", err)
+	}
+
+	programCache := cache.New[cel.ProgramEntry](ctx, mhcProgramCacheTTL)
+
 	logger.Info("Setting up ClusterClass webhook")
 
-	err := setupClusterClassWebhookWithManager(manager)
+	err = setupClusterClassWebhookWithManager(manager, programCache)
 	if err != nil {
 		return fmt.Errorf("failed to setup ClusterClass webhook: %w", err)
 	}
 
 	logger.Info("Setting up Cluster webhook")
 
-	err = setupClusterWebhookWithManager(manager, clusterCache)
+	err = setupClusterWebhookWithManager(manager, clusterCache, programCache)
 	if err != nil {
 		return fmt.Errorf("failed to setup Cluster webhook: %w", err)
 	}
@@ -65,7 +79,7 @@ func setupCAPI(ctx context.Context, manager ctrl.Manager,
 
 	logger.Info("Setting up MachineHealthCheck webhook")
 
-	err = setupMachineHealthCheckWebhookWithManager(manager)
+	err = setupMachineHealthCheckWebhookWithManager(manager, programCache)
 	if err != nil {
 		return fmt.Errorf("failed to setup MachineHealthCheck webhook: %w", err)
 	}
@@ -73,9 +87,10 @@ func setupCAPI(ctx context.Context, manager ctrl.Manager,
 	return nil
 }
 
-func setupClusterClassWebhookWithManager(manager ctrl.Manager) error {
+func setupClusterClassWebhookWithManager(manager ctrl.Manager, programCache cache.Cache[cel.ProgramEntry]) error {
 	err := (&capi_webhook.ClusterClass{
-		Client: manager.GetClient(),
+		Client:          manager.GetClient(),
+		MHCProgramCache: programCache,
 	}).SetupWebhookWithManager(manager)
 	if err != nil {
 		return fmt.Errorf("failed to setup ClusterClass webhook: %w", err)
@@ -84,10 +99,12 @@ func setupClusterClassWebhookWithManager(manager ctrl.Manager) error {
 	return nil
 }
 
-func setupClusterWebhookWithManager(manager ctrl.Manager, clusterCache clustercache.ClusterCache) error {
+func setupClusterWebhookWithManager(manager ctrl.Manager,
+	clusterCache clustercache.ClusterCache, programCache cache.Cache[cel.ProgramEntry]) error {
 	err := (&capi_webhook.Cluster{
 		Client:             manager.GetClient(),
 		ClusterCacheReader: clusterCache,
+		MHCProgramCache:    programCache,
 	}).SetupWebhookWithManager(manager)
 	if err != nil {
 		return fmt.Errorf("failed to setup Cluster webhook: %w", err)
@@ -141,8 +158,8 @@ func setupClusterResourceSetBindingWebhookWithManager(manager ctrl.Manager) erro
 	return nil
 }
 
-func setupMachineHealthCheckWebhookWithManager(manager ctrl.Manager) error {
-	err := (&capi_webhook.MachineHealthCheck{}).SetupWebhookWithManager(manager)
+func setupMachineHealthCheckWebhookWithManager(manager ctrl.Manager, programCache cache.Cache[cel.ProgramEntry]) error {
+	err := (&capi_webhook.MachineHealthCheck{ProgramCache: programCache}).SetupWebhookWithManager(manager)
 	if err != nil {
 		return fmt.Errorf("failed to setup MachineHealthCheck webhook: %w", err)
 	}

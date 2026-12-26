@@ -93,7 +93,7 @@ func (roleBindingStrategy) NamespaceScoped() bool {
 }
 
 // AllowCreateOnUpdate is true for RoleBindings.
-func (roleBindingStrategy) AllowCreateOnUpdate() bool {
+func (roleBindingStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return true
 }
 
@@ -198,6 +198,6 @@ func (r roleBindingStrategy) ValidateUpdate(ctx context.Context, obj, old runtim
 func (roleBindingStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowUnconditionalUpdate is true for Roles.
-func (roleBindingStrategy) AllowUnconditionalUpdate() bool {
+func (roleBindingStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }

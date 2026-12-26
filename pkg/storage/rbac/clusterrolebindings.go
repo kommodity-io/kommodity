@@ -10,7 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/validation"
-	k8spath "k8s.io/apimachinery/pkg/api/validation/path"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -115,7 +115,7 @@ func (clusterRoleBindingStrategy) NamespaceScoped() bool {
 }
 
 // AllowCreateOnUpdate is false for ClusterRoleBindings.
-func (clusterRoleBindingStrategy) AllowCreateOnUpdate() bool {
+func (clusterRoleBindingStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return false
 }
 
@@ -239,12 +239,12 @@ func (r clusterRoleBindingStrategy) ValidateUpdate(ctx context.Context, obj, old
 func (clusterRoleBindingStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowUnconditionalUpdate is false for ClusterRoleBindings.
-func (clusterRoleBindingStrategy) AllowUnconditionalUpdate() bool {
+func (clusterRoleBindingStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return false
 }
 
 func validateClusterRoleBindingName(name string, _ bool) []string {
-	return k8spath.IsValidPathSegmentName(name)
+	return content.IsPathSegmentName(name)
 }
 
 func validateRoleBindingSubject(subject rbacv1.Subject, fldPath *field.Path) field.ErrorList {

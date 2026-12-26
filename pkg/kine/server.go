@@ -39,6 +39,8 @@ func (ks *Server) StartKine() error {
 		"--listen-address=" + ks.cfg.KineURI,
 		"--endpoint=" + ks.cfg.DBURI.String(),
 		"--metrics-bind-address=0",
+		// Kine v0.17 turned its own compaction off by default.
+		"--compact-interval=5m",
 	})
 	if err != nil {
 		return fmt.Errorf("failed to start kine: %w", err)

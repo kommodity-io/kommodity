@@ -119,7 +119,7 @@ func (r *SigningKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err != nil {
 		logger.Error("Failed to fetch or regenerate signing key", zap.Error(err))
 
-		return ctrl.Result{Requeue: true, RequeueAfter: RequeueAfter},
+		return ctrl.Result{RequeueAfter: RequeueAfter},
 			fmt.Errorf("failed to fetch or regenerate signing key: %w", err)
 	}
 
@@ -132,7 +132,7 @@ func (r *SigningKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err != nil {
 		logger.Error("Failed to list secrets", zap.Error(err))
 
-		return ctrl.Result{Requeue: true, RequeueAfter: RequeueAfter},
+		return ctrl.Result{RequeueAfter: RequeueAfter},
 			fmt.Errorf("failed to list secrets: %w", err)
 	}
 
@@ -165,7 +165,7 @@ func (r *SigningKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				zap.String("secret", secret.Name),
 				zap.Error(err))
 
-			return ctrl.Result{Requeue: true, RequeueAfter: RequeueAfter},
+			return ctrl.Result{RequeueAfter: RequeueAfter},
 				fmt.Errorf("failed to rotate service account token secret %s: %w", secret.Name, err)
 		}
 

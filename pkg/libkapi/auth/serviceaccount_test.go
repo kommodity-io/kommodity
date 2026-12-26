@@ -84,7 +84,7 @@ func TestLoopbackSAGetter_GetServiceAccount(t *testing.T) {
 	client := fake.NewSimpleClientset(sa)
 	getter := &auth.LoopbackSAGetter{Client: client}
 
-	got, err := getter.GetServiceAccount(testNamespace, "my-sa")
+	got, err := getter.GetServiceAccount(context.Background(), testNamespace, "my-sa")
 	require.NoError(t, err)
 	assert.Equal(t, "my-sa", got.Name)
 	assert.Equal(t, testNamespace, got.Namespace)
@@ -98,7 +98,7 @@ func TestLoopbackSAGetter_GetServiceAccount_NotFound(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	getter := &auth.LoopbackSAGetter{Client: client}
 
-	_, err := getter.GetServiceAccount(testNamespace, "missing-sa")
+	_, err := getter.GetServiceAccount(context.Background(), testNamespace, "missing-sa")
 	require.Error(t, err)
 }
 
@@ -109,7 +109,7 @@ func TestLoopbackSAGetter_GetPod_ReturnsNotSupported(t *testing.T) {
 
 	getter := &auth.LoopbackSAGetter{Client: fake.NewSimpleClientset()}
 
-	_, err := getter.GetPod(testNamespace, "my-pod")
+	_, err := getter.GetPod(context.Background(), testNamespace, "my-pod")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, auth.ErrResourceNotSupported)
 }
@@ -121,7 +121,7 @@ func TestLoopbackSAGetter_GetNode_ReturnsNotSupported(t *testing.T) {
 
 	getter := &auth.LoopbackSAGetter{Client: fake.NewSimpleClientset()}
 
-	_, err := getter.GetNode("my-node")
+	_, err := getter.GetNode(context.Background(), "my-node")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, auth.ErrResourceNotSupported)
 }
@@ -138,7 +138,7 @@ func TestLoopbackSAGetter_GetSecret(t *testing.T) {
 	client := fake.NewSimpleClientset(secret)
 	getter := &auth.LoopbackSAGetter{Client: client}
 
-	got, err := getter.GetSecret(testNamespace, "my-secret")
+	got, err := getter.GetSecret(context.Background(), testNamespace, "my-secret")
 	require.NoError(t, err)
 	assert.Equal(t, "my-secret", got.Name)
 }

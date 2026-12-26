@@ -7,7 +7,7 @@ import (
 
 	"github.com/kommodity-io/kommodity/pkg/config"
 	"k8s.io/apimachinery/pkg/labels"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrlclint "sigs.k8s.io/controller-runtime/pkg/client"
 )
 

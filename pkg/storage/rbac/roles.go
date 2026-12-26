@@ -9,7 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/validation"
-	k8spath "k8s.io/apimachinery/pkg/api/validation/path"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	genericregistry "k8s.io/apiserver/pkg/registry/generic/registry"
@@ -97,7 +97,7 @@ func (roleStrategy) NamespaceScoped() bool {
 }
 
 // AllowCreateOnUpdate is true for Roles.
-func (roleStrategy) AllowCreateOnUpdate() bool {
+func (roleStrategy) AllowCreateOnUpdate(_ context.Context) bool {
 	return true
 }
 
@@ -200,12 +200,12 @@ func (r roleStrategy) ValidateUpdate(ctx context.Context, obj, old runtime.Objec
 func (roleStrategy) Canonicalize(_ runtime.Object) {}
 
 // AllowUnconditionalUpdate is true for Roles.
-func (roleStrategy) AllowUnconditionalUpdate() bool {
+func (roleStrategy) AllowUnconditionalUpdate(_ context.Context) bool {
 	return true
 }
 
 func validateRoleName(name string, _ bool) []string {
-	return k8spath.IsValidPathSegmentName(name)
+	return content.IsPathSegmentName(name)
 }
 
 func validatePolicyRule(rule rbacv1.PolicyRule, isNamespaced bool, fldPath *field.Path) field.ErrorList {

@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
@@ -36,10 +37,14 @@ const (
 // implementations satisfy this interface structurally, so callers don't need
 // to import the upstream package to implement it.
 type ServiceAccountTokenGetter interface {
-	GetServiceAccount(namespace, name string) (*corev1.ServiceAccount, error)
-	GetPod(namespace, name string) (*corev1.Pod, error)
-	GetSecret(namespace, name string) (*corev1.Secret, error)
-	GetNode(name string) (*corev1.Node, error)
+	GetServiceAccount(ctx context.Context, namespace, name string) (*corev1.ServiceAccount, error)
+	GetPod(ctx context.Context, namespace, name string) (*corev1.Pod, error)
+	GetSecret(ctx context.Context, namespace, name string) (*corev1.Secret, error)
+	GetNode(ctx context.Context, name string) (*corev1.Node, error)
+	GetValidatingWebhookConfiguration(
+		ctx context.Context, name string) (*admissionregistrationv1.ValidatingWebhookConfiguration, error)
+	GetMutatingWebhookConfiguration(
+		ctx context.Context, name string) (*admissionregistrationv1.MutatingWebhookConfiguration, error)
 }
 
 // SecretsGetter provides access to Secret objects. It mirrors
@@ -186,9 +191,13 @@ type LoopbackSAGetter struct {
 }
 
 // GetServiceAccount fetches a ServiceAccount by namespace and name.
-func (g *LoopbackSAGetter) GetServiceAccount(namespace, name string) (*corev1.ServiceAccount, error) {
+func (g *LoopbackSAGetter) GetServiceAccount(
+	ctx context.Context,
+	namespace string,
+	name string,
+) (*corev1.ServiceAccount, error) {
 	serviceAccount, err := g.Client.CoreV1().ServiceAccounts(namespace).Get(
-		context.Background(), name, metav1.GetOptions{})
+		ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get service account %s/%s: %w", namespace, name, err)
 	}
@@ -197,14 +206,14 @@ func (g *LoopbackSAGetter) GetServiceAccount(namespace, name string) (*corev1.Se
 }
 
 // GetPod is not supported in libkapi — pods are not stored.
-func (g *LoopbackSAGetter) GetPod(_, _ string) (*corev1.Pod, error) {
+func (g *LoopbackSAGetter) GetPod(_ context.Context, _, _ string) (*corev1.Pod, error) {
 	return nil, errNotSupportedInLibkapi("pods")
 }
 
 // GetSecret fetches a Secret by namespace and name.
-func (g *LoopbackSAGetter) GetSecret(namespace, name string) (*corev1.Secret, error) {
+func (g *LoopbackSAGetter) GetSecret(ctx context.Context, namespace, name string) (*corev1.Secret, error) {
 	secret, err := g.Client.CoreV1().Secrets(namespace).Get(
-		context.Background(), name, metav1.GetOptions{})
+		ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get secret %s/%s: %w", namespace, name, err)
 	}
@@ -213,7 +222,7 @@ func (g *LoopbackSAGetter) GetSecret(namespace, name string) (*corev1.Secret, er
 }
 
 // GetNode is not supported in libkapi — nodes are not stored.
-func (g *LoopbackSAGetter) GetNode(_ string) (*corev1.Node, error) {
+func (g *LoopbackSAGetter) GetNode(_ context.Context, _ string) (*corev1.Node, error) {
 	return nil, errNotSupportedInLibkapi("nodes")
 }
 
@@ -267,4 +276,20 @@ func ResolveSigningKeySecretName(kp *KeyPersistenceConfig) string {
 // errNotSupportedInLibkapi is returned for resources that libkapi doesn't store.
 func errNotSupportedInLibkapi(resource string) error {
 	return fmt.Errorf("%w: %s", ErrResourceNotSupported, resource)
+}
+
+// GetValidatingWebhookConfiguration is not supported: tokens bound to webhook configurations are not issued.
+func (g *LoopbackSAGetter) GetValidatingWebhookConfiguration(
+	_ context.Context,
+	_ string,
+) (*admissionregistrationv1.ValidatingWebhookConfiguration, error) {
+	return nil, errNotSupportedInLibkapi("validatingwebhookconfigurations")
+}
+
+// GetMutatingWebhookConfiguration is not supported: tokens bound to webhook configurations are not issued.
+func (g *LoopbackSAGetter) GetMutatingWebhookConfiguration(
+	_ context.Context,
+	_ string,
+) (*admissionregistrationv1.MutatingWebhookConfiguration, error) {
+	return nil, errNotSupportedInLibkapi("mutatingwebhookconfigurations")
 }

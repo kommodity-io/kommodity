@@ -15,7 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	infrav1 "sigs.k8s.io/cluster-api-provider-azure/api/v1beta1"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -190,7 +190,7 @@ func newFixerClusterObjects(
 	cluster := &clusterv1.Cluster{}
 	cluster.Name = testFixerCluster
 	cluster.Namespace = testFixerNamespace
-	cluster.Spec.Paused = fixture.ownerPaused
+	cluster.Spec.Paused = &fixture.ownerPaused
 	cluster.SetUID("test-owner-uid")
 
 	azureCluster.SetOwnerReferences([]metav1.OwnerReference{{

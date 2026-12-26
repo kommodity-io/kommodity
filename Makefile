@@ -5,7 +5,9 @@ export TREE_STATE
 COMMIT			?= $(shell git rev-parse HEAD)
 export COMMIT
 BUILD_DATE		?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
-GO_FLAGS		:= -ldflags "-X 'k8s.io/component-base/version.gitVersion=$(VERSION)' -X 'k8s.io/component-base/version.gitTreeState=$(TREE_STATE)' -X 'k8s.io/component-base/version.buildDate=$(BUILD_DATE)' -X 'k8s.io/component-base/version.gitCommit=$(COMMIT)'"
+# The Kubernetes libraries read the version they emulate from gitVersion, so it must be theirs.
+K8S_VERSION		?= $(shell go list -m -f '{{.Version}}' k8s.io/kubernetes)
+GO_FLAGS		:= -ldflags "-X 'github.com/kommodity-io/kommodity/pkg/version.Version=$(VERSION)' -X 'k8s.io/component-base/version.gitVersion=$(K8S_VERSION)' -X 'k8s.io/component-base/version.gitTreeState=$(TREE_STATE)' -X 'k8s.io/component-base/version.buildDate=$(BUILD_DATE)' -X 'k8s.io/component-base/version.gitCommit=$(COMMIT)'"
 SOURCES			:= $(shell find . -name '*.go')
 UPX_FLAGS		?= -qq
 
@@ -119,9 +121,6 @@ lint-fix: ## Run the linter and fix issues.
 
 generate: fetch-providers ## Run code generation.
 	go generate ./...
-	# openapi-gen has a bug where it strips the spec import from
-	# intstr/zz_generated.openapi.go for method-driven types like IntOrString.
-	git checkout -- pkg/openapi/intstr/zz_generated.openapi.go
 
 .PHONY: teardown
 teardown: compose-down ## Tear down the local development environment.
@@ -158,6 +157,10 @@ run-kubevirt-integration-test: ## Runs KubeVirt integration tests (requires Dock
 .PHONY: run-byot-integration-test
 run-byot-integration-test: ## Runs BYOT integration tests (requires Docker)
 	cd pkg/test && go test -run 'TestByotCluster' -v -timeout 60m -parallel 2
+
+.PHONY: run-migration-test
+run-migration-test: ## Seeds a database with the previous release and boots this tree on it (requires Docker, helm, jq and kubectl)
+	./hack/migration-test/run.sh
 
 .PHONY: run-helm-unit-tests
 run-helm-unit-tests:

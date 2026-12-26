@@ -13,6 +13,8 @@ func NewKineStorageConfig(cfg *config.KommodityConfig, codec runtime.Codec) (*st
 		Type:   storagebackend.StorageTypeETCD3,
 		Prefix: "/registry",
 		Codec:  codec,
+		// Required since k8s.io/apiserver v0.33: the watch cache rejects a shorter window.
+		EventsHistoryWindow: storagebackend.DefaultEventsHistoryWindow,
 		Transport: storagebackend.TransportConfig{
 			ServerList: []string{cfg.KineURI},
 		},
