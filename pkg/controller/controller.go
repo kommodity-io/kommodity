@@ -15,6 +15,7 @@ import (
 	"github.com/kommodity-io/kommodity/pkg/talosproxy"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	"sigs.k8s.io/cluster-api/pkg/features"
@@ -42,6 +43,8 @@ type AggregatedControllerManagerDeps struct {
 	GenericServerConfig *genericapiserver.RecommendedConfig
 	Scheme              *runtime.Scheme
 	SigningKeyDeps      reconciler.SigningKeyDeps
+	// ProviderCRDs are the CRDs applied at startup, whose stored objects are migrated.
+	ProviderCRDs []apiextensionsv1.CustomResourceDefinition
 	// WebhookCertPEM and WebhookKeyPEM are the persisted serving certificate/key for the
 	// webhook server. They must match the caBundle injected into the CRDs (apply-crds hook),
 	// so the conversion webhook stays trusted across restarts.
@@ -132,6 +135,11 @@ func NewAggregatedControllerManager(ctx context.Context,
 	err = reconciler.SetupReconcilers(ctx, kommodityConfig, &manager, clusterCache, controllerOpts, signingKeyDeps)
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup reconcilers: %w", err)
+	}
+
+	err = reconciler.SetupCRDMigration(ctx, manager, deps.ProviderCRDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to setup CRD migration: %w", err)
 	}
 
 	err = setupTalosProxy(ctx, kommodityConfig, manager, controllerOpts)

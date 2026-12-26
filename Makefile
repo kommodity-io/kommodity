@@ -159,7 +159,7 @@ run-byot-integration-test: ## Runs BYOT integration tests (requires Docker)
 	cd pkg/test && go test -run 'TestByotCluster' -v -timeout 60m -parallel 2
 
 .PHONY: run-migration-test
-run-migration-test: ## Seeds a database with the previous release and boots this tree on it (requires Docker, helm, jq and kubectl)
+run-migration-test: ## Seeds a database with the previous release and boots this tree on it (requires Docker, helm, jq, kubectl and python3)
 	./hack/migration-test/run.sh
 
 .PHONY: run-inplace-contract-test
