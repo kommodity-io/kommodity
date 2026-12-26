@@ -50,6 +50,7 @@ const (
 	envAzureDefaultCredentialSecret = "KOMMODITY_AZURE_DEFAULT_CREDENTIAL_SECRET"
 	envAzureARMDeletionGracePeriod  = "KOMMODITY_AZURE_ARM_DELETION_GRACE_PERIOD"
 	envInstanceName                 = "KOMMODITY_INSTANCE_NAME"
+	envInPlaceUpgradesEnabled       = "KOMMODITY_IN_PLACE_UPGRADES_ENABLED"
 	envInstallerRegistryAuthFile    = "KOMMODITY_INSTALLER_REGISTRY_AUTH_FILE"
 
 	defaultInstanceName                       = "kommodity"
@@ -73,6 +74,9 @@ const (
 	defaultGarbageCollectorInitialSyncTimeout = 60 * time.Second
 	defaultAzureDefaultCredentialSecret       = ""
 	defaultAuditEnabled                       = false
+	// defaultInPlaceUpgradesEnabled is false because the feature gate changes worker rollouts of every cluster: CAPI
+	// then needs the templates of the old MachineSet, and stops the rollout when they are gone.
+	defaultInPlaceUpgradesEnabled = false
 	// defaultAzureARMDeletionGracePeriod bounds how long the embedded ARM
 	// reconciler waits for Azure to actually delete a managed resource before it
 	// releases its finalizer. This prevents a single un-deletable resource from
@@ -109,6 +113,9 @@ type KommodityConfig struct {
 
 // InPlaceConfig holds configuration for in-place Talos and Kubernetes upgrades.
 type InPlaceConfig struct {
+	// Enabled turns on the InPlaceUpdates feature gate of CAPI. Without it kommodity ignores the upgrade strategy
+	// annotation and replaces machines.
+	Enabled bool
 	// InstallerRegistryAuthFile is the path of a Docker config.json with credentials for the registries that hold
 	// Talos installer images. Empty means anonymous access.
 	InstallerRegistryAuthFile string
@@ -220,10 +227,10 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		AuditPolicyFilePath: getAuditPolicyFilePath(ctx),
 		AuditEnabled:        getAuditEnabled(ctx),
 		AuthConfig: &AuthConfig{
-			Apply:               apply,
-			OIDCConfig:          oidcConfig,
-			AdminGroup:          adminGroup,
-			ClusterInfoReaders:  getClusterInfoReaders(),
+			Apply:              apply,
+			OIDCConfig:         oidcConfig,
+			AdminGroup:         adminGroup,
+			ClusterInfoReaders: getClusterInfoReaders(),
 		},
 		ClientConfig:            &ClientConfig{},
 		TalosProxyConfig:        talosProxyConfig,
@@ -231,12 +238,40 @@ func LoadConfig(ctx context.Context) (*KommodityConfig, error) {
 		DevelopmentMode:         developmentMode,
 		InfrastructureProviders: infrastructureProviders,
 		AzureConfig:             azureConfig,
-		InPlaceConfig:           getInPlaceConfig(),
+		InPlaceConfig:           getInPlaceConfig(ctx),
 	}, nil
 }
 
-func getInPlaceConfig() *InPlaceConfig {
-	return &InPlaceConfig{InstallerRegistryAuthFile: os.Getenv(envInstallerRegistryAuthFile)}
+func getInPlaceConfig(ctx context.Context) *InPlaceConfig {
+	return &InPlaceConfig{
+		Enabled:                   getInPlaceUpgradesEnabled(ctx),
+		InstallerRegistryAuthFile: os.Getenv(envInstallerRegistryAuthFile),
+	}
+}
+
+func getInPlaceUpgradesEnabled(ctx context.Context) bool {
+	logger := logging.FromContext(ctx)
+
+	value := os.Getenv(envInPlaceUpgradesEnabled)
+	if value == "" {
+		logger.Info(configurationNotSpecified,
+			zap.String("envVar", envInPlaceUpgradesEnabled),
+			zap.Bool("default", defaultInPlaceUpgradesEnabled))
+
+		return defaultInPlaceUpgradesEnabled
+	}
+
+	enabled, err := strconv.ParseBool(value)
+	if err != nil {
+		logger.Info("failed to convert in-place upgrades enabled to boolean",
+			zap.String("envVar", envInPlaceUpgradesEnabled),
+			zap.String("value", value),
+			zap.Bool("default", defaultInPlaceUpgradesEnabled))
+
+		return defaultInPlaceUpgradesEnabled
+	}
+
+	return enabled
 }
 
 func getAzureConfig(ctx context.Context) *AzureConfig {

@@ -73,6 +73,7 @@ func enhanceScheme(scheme *runtime.Scheme) error {
 		{"audit.AddToScheme", audit.AddToScheme},
 		{"authenticationv1.AddToScheme", authenticationv1.AddToScheme},
 		{"authorizationapiv1.AddToScheme", authorizationapiv1.AddToScheme},
+		{"coordinationapiv1.AddToScheme", coordinationapiv1.AddToScheme},
 		{"corev1.AddToScheme", corev1.AddToScheme},
 		{"discoveryv1.AddToScheme", discoveryv1.AddToScheme},
 		{"eventsv1.AddToScheme", eventsv1.AddToScheme},
@@ -138,6 +139,10 @@ func mapInternalAliases(scheme *runtime.Scheme) {
 	gvStorageInternal := schema.GroupVersion{Group: "storage.k8s.io", Version: runtime.APIVersionInternal}
 	add("VolumeAttachment", gvStorageInternal, &storageapiv1.VolumeAttachment{})
 	add("VolumeAttachmentList", gvStorageInternal, &storageapiv1.VolumeAttachmentList{})
+
+	gvCoordinationInternal := schema.GroupVersion{Group: groupCoordination, Version: runtime.APIVersionInternal}
+	add("Lease", gvCoordinationInternal, &coordinationapiv1.Lease{})
+	add("LeaseList", gvCoordinationInternal, &coordinationapiv1.LeaseList{})
 }
 
 func setupSecureServingWithSelfSigned(cfg *config.KommodityConfig) (*options.SecureServingOptions, error) {

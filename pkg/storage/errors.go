@@ -41,6 +41,8 @@ var (
 	ErrObjectIsNotAClusterRoleBinding = errors.New("object is not a ClusterRoleBinding")
 	// ErrObjectIsNotAVolumeAttachment indicates that the object is not a VolumeAttachment.
 	ErrObjectIsNotAVolumeAttachment = errors.New("object is not a VolumeAttachment")
+	// ErrObjectIsNotALease indicates that the object is not a Lease.
+	ErrObjectIsNotALease = errors.New("object is not a Lease")
 	// ErrFieldIsNull indicates that the field is null.
 	ErrFieldIsNull = errors.New("field must not be null")
 )

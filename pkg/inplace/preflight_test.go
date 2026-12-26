@@ -18,7 +18,7 @@ func TestInstallerPreflight(t *testing.T) {
 	metal, _ := registry.push(t, "metal", installerImage(t, amd64Kernel, installerUKI(t, metalCmdline)))
 
 	request := inplace.PreflightRequest{
-		InfrastructureKind: "HCloudMachine",
+		InfrastructureKind: kindHCloudMachine,
 		Architecture:       amd64,
 		InstallerImage:     hcloud,
 		TargetTalos:        testTalos,
@@ -37,9 +37,9 @@ func TestInstallerPreflight(t *testing.T) {
 	assert.Equal(t, hcloud+"@"+digest, result.PinnedReference)
 
 	otherVersion := request
-	otherVersion.TargetTalos = "v1.14.8"
+	otherVersion.TargetTalos = otherTalos
 	_, err = inspector.Preflight(t.Context(), otherVersion)
-	requireRefused(t, err, inplace.ErrInstallerReference, "v1.14.8", "v1.14.9")
+	requireRefused(t, err, inplace.ErrInstallerReference, otherTalos, "v1.14.9")
 
 	otherImage := request
 	otherImage.Schematic.ID = otherSchematic
@@ -56,9 +56,9 @@ func TestInstallerPreflight(t *testing.T) {
 	requireRefused(t, err, inplace.ErrPlatformMismatch, metal, `"metal"`, `"hcloud"`)
 
 	byot := request
-	byot.InfrastructureKind = "ByotMachine"
+	byot.InfrastructureKind = kindByotMachine
 	_, err = inspector.Preflight(t.Context(), byot)
-	requireRefused(t, err, inplace.ErrUnsupportedInfrastructure, "ByotMachine", "HCloudMachine")
+	requireRefused(t, err, inplace.ErrUnsupportedInfrastructure, kindByotMachine, kindHCloudMachine)
 }
 
 // The tag does not decide which version a node boots, so the content must match with every form of reference.
@@ -81,7 +81,7 @@ func TestInstallerPreflightReadsVersionFromImage(t *testing.T) {
 		require.NoError(t, err)
 
 		return inspector.Preflight(t.Context(), inplace.PreflightRequest{
-			InfrastructureKind: "HCloudMachine", Architecture: amd64, InstallerImage: image, TargetTalos: testTalos,
+			InfrastructureKind: kindHCloudMachine, Architecture: amd64, InstallerImage: image, TargetTalos: testTalos,
 		})
 	}
 
@@ -163,7 +163,7 @@ func TestCheckInstallerChange(t *testing.T) {
 		"another schematic the node runs": {current: factoryImage + ":" + testTalos, wanted: mirror + otherSchematic + ":" + testTalos, schematic: otherSchematic},
 		"same schematic from a mirror":    {current: factoryImage + ":" + testTalos, wanted: mirror + testSchematic + ":" + testTalos},
 		"factory to self-built":           {current: factoryImage + ":" + testTalos, wanted: selfBuilt, refused: true},
-		"will be installed":               {current: selfBuilt + "-custom1", wanted: selfBuilt + "-custom2", running: "v1.14.8"},
+		"will be installed":               {current: selfBuilt + "-custom1", wanted: selfBuilt + "-custom2", running: otherTalos},
 		"adopted, no installer before":    {wanted: selfBuilt + "-custom2"},
 		"adopted, upgraded by hand":       {current: "registry.example.com/talos/installer:v1.14.8", wanted: selfBuilt + "-custom2"},
 	} {

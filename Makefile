@@ -162,6 +162,12 @@ run-byot-integration-test: ## Runs BYOT integration tests (requires Docker)
 run-migration-test: ## Seeds a database with the previous release and boots this tree on it (requires Docker, helm, jq and kubectl)
 	./hack/migration-test/run.sh
 
+.PHONY: run-inplace-contract-test
+run-inplace-contract-test: ## Upgrades fake Talos clusters in place with the real binary on SQLite (requires port 9443 to be free)
+	$(MAKE) bin/kommodity UPX_FLAGS=
+	KOMMODITY_TEST_CONTRACT_BINARY=$(CURDIR)/bin/kommodity \
+	go test -race -run TestContract -v -timeout 120m -parallel 16 ./pkg/inplace
+
 .PHONY: run-helm-unit-tests
 run-helm-unit-tests:
 	helm unittest charts/*

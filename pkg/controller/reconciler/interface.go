@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/kommodity-io/kommodity/pkg/config"
+	"github.com/kommodity-io/kommodity/pkg/inplace"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -16,6 +17,8 @@ type SetupDeps struct {
 	ClusterCache clustercache.ClusterCache
 	Options      controller.Options
 	Config       *config.KommodityConfig
+	// InPlace serves the in-place update hooks. All reconcilers share this instance.
+	InPlace *inplace.Client
 }
 
 // Module is a pluggable controller installer.
